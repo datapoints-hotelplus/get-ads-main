@@ -10,9 +10,9 @@
  * Scanning never posts to Slack — see sendDailySummary().
  */
 import { getSupabase } from "@/lib/supabase";
-import { FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, evaluate, evaluateFrequency, frequencyTemplate, slackSummary, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
+import { CPR_METRIC, FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, type CampaignCpr, slackSummary, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
 import { getSlackLabels, getSlackSettings, notifySlack } from "@/lib/adscanSlack";
-import { fetchAccountReachByAccount } from "@/lib/facebook";
+import { fetchAccountCampaignInsights, fetchAccountReachByAccount } from "@/lib/facebook";
 import { getFacebookAccessToken } from "@/lib/facebook-token";
 
 export const BACKFILL_DAYS = 90;
@@ -60,6 +60,45 @@ async function frequencyFor(day: string, rows: RawRow[], templates: Template[]):
   return { verdicts: evaluateFrequency(rows, templates, reach, day), failed, reached: reach.size };
 }
 
+/**
+ * Reach-type campaigns (cost_per_result templates, e.g. AWN) for one data date:
+ * Facebook's cost_per_result per campaign over the last WINDOW days, one call per
+ * account that has such a campaign spending. Stored in adscan_cpr; same failure
+ * rules as frequencyFor.
+ */
+async function cprFor(day: string, rows: RawRow[], templates: Template[]): Promise<{ verdicts: Verdict[]; failed: Set<string>; fetched: number } | null> {
+  if (!templates.some((t) => t.metric === CPR_METRIC)) return null;
+  const from = addDays(day, -(WINDOW - 1));
+  const want = new Map<string, string>(); // campaign id → bare account id
+  for (const r of rows) {
+    if (r.date_start >= from && r.date_start <= day && +r.spend > 0 && !want.has(r.campaign_id) && cprTemplateFor(r.campaign_name, templates)) want.set(r.campaign_id, r.account_id);
+  }
+  const accounts = [...new Set(want.values())];
+  if (!accounts.length) return { verdicts: [], failed: new Set(), fetched: 0 };
+  const token = await getFacebookAccessToken();
+  if (!token) throw new Error("no Facebook token");
+  const cpr = new Map<string, CampaignCpr>();
+  const failed = new Set<string>();
+  await Promise.all(accounts.map(async (id) => {
+    try {
+      for (const c of (await fetchAccountCampaignInsights([`act_${id}`], token, from, day)).get(`act_${id}`) ?? []) {
+        if (want.has(c.campaign_id)) cpr.set(c.campaign_id, { spend: c.spend, results: c.results, cost_per_result: c.cost_per_result });
+      }
+    } catch (e) {
+      failed.add(id);
+      console.error(`[adscan] cost_per_result failed for act_${id}:`, (e as Error).message);
+    }
+  }));
+  if (cpr.size) {
+    const { error } = await getSupabase().from("adscan_cpr").upsert(
+      [...cpr].map(([campaign_id, c]) => ({ campaign_id, data_date: day, account_id: want.get(campaign_id)!, ...c })),
+      { onConflict: "campaign_id,data_date" },
+    );
+    if (error) console.error("[adscan] could not store cost_per_result (migration 047?):", error.message);
+  }
+  return { verdicts: evaluateCpr(rows, templates, cpr, day), failed, fetched: accounts.length - failed.size };
+}
+
 /** Scan every unscanned data date up to the newest one in ads_rawdata. Returns days applied. */
 export async function scanPending(): Promise<number> {
   const sb = getSupabase();
@@ -91,7 +130,12 @@ export async function scanPending(): Promise<number> {
     .upsert({ account_id: FREQ_CLAIM, data_date: latest, reach: 0, impressions: 0 }, { onConflict: "account_id,data_date", ignoreDuplicates: true }).select("account_id");
   if (fErr) console.error("[adscan] frequency claim failed (migration 046?):", fErr.message);
   const freqClaimed = !!fClaim?.length;
-  if (!todo.length && !freqClaimed) return 0;
+  // Reach (cost_per_result) claims the newest date the same way, in adscan_cpr.
+  const { data: cClaim, error: cpErr } = await sb.from("adscan_cpr")
+    .upsert({ campaign_id: FREQ_CLAIM, data_date: latest }, { onConflict: "campaign_id,data_date", ignoreDuplicates: true }).select("campaign_id");
+  if (cpErr) console.error("[adscan] cost_per_result claim failed (migration 047?):", cpErr.message);
+  const cprClaimed = !!cClaim?.length;
+  if (!todo.length && !freqClaimed && !cprClaimed) return 0;
 
   const { data: pages } = await sb.from("ads_allpage").select("account_id").eq("is_active", true);
   const bare = (pages ?? []).map((p) => p.account_id as string).filter((id) => !EXCLUDED_ACCOUNTS.has(id)).map((id) => id.replace(/^act_/, ""));
@@ -115,6 +159,22 @@ export async function scanPending(): Promise<number> {
   // so they are applied once, on that day — and never closed by the cost verdicts of the other days.
   const openFreq = new Map([...open].filter(([id]) => id.startsWith(FREQ_PREFIX)));
   for (const id of openFreq.keys()) open.delete(id);
+  // Reach alerts likewise: judged only on the newest day, from Facebook.
+  const openCpr = new Map([...open].filter(([, e]) => e.metric === CPR_METRIC));
+  for (const id of openCpr.keys()) open.delete(id);
+  let cpr: Awaited<ReturnType<typeof cprFor>> = null;
+  if (cprClaimed) {
+    let threw = false;
+    try {
+      cpr = await cprFor(latest, rows, (templates ?? []) as Template[]);
+    } catch (e) {
+      threw = true;
+      console.error("[adscan] cost_per_result skipped for", latest, (e as Error).message);
+    }
+    if (threw || (cpr && cpr.failed.size && !cpr.fetched)) {
+      await sb.from("adscan_cpr").delete().eq("campaign_id", FREQ_CLAIM).eq("data_date", latest);
+    }
+  }
   let freq: Awaited<ReturnType<typeof frequencyFor>> = null;
   if (freqClaimed) {
     let threw = false;
@@ -139,6 +199,10 @@ export async function scanPending(): Promise<number> {
     // Accounts whose Facebook call failed keep their open alert as is (not closed, not extended).
     for (const [id, e] of openFreq) if (freq.failed.has(e.account_id.replace(/^act_/, ""))) openFreq.delete(id);
     applyDay(openFreq, created, freq.verdicts, latest);
+  }
+  if (cpr) {
+    for (const [id, e] of openCpr) if (cpr.failed.has(e.account_id.replace(/^act_/, ""))) openCpr.delete(id);
+    applyDay(openCpr, created, cpr.verdicts, latest);
   }
 
   const strip = (e: Episode) => ({

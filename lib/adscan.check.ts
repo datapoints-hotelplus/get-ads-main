@@ -3,7 +3,7 @@
  * Run: node --experimental-strip-types lib/adscan.check.ts
  */
 import assert from "node:assert/strict";
-import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, evaluate, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict } from "./adscan.ts";
+import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict } from "./adscan.ts";
 
 const T: Template[] = [
   { name: "Message Campaign", metric: "cost_per_message", direction: "lower_better", green_min: 54, yellow_min: 66, green_op: "<=", yellow_op: "<=", campaign_filter: "MES" },
@@ -43,7 +43,7 @@ assert.equal(v.good.sev, "good", "฿25 ≤ 70% of ฿54");
 assert.equal(v.zero.sev, "critical", "spend with zero results is the worst case, not skipped");
 assert.equal(v.zero.value, null);
 assert.equal(v.new.sev, "critical", "a 3-day-old campaign is judged at once (฿100 > yellow ฿66), like Portfolio");
-assert.equal(v.awn, undefined, "Reach template needs de-duplicated reach — not judged from daily rows");
+assert.equal(v.awn, undefined, "Reach template is not judged from daily rows (evaluateCpr, Facebook value)");
 assert.equal(v.x, undefined, "campaign with no matching prefix is ignored");
 
 // tiny spend is not "waiting for data" — it's just not judged
@@ -237,4 +237,21 @@ assert.equal(evaluateFrequency(rows.map((r) => ({ ...r, spend: 1 })), FT, reachO
   assert.equal(c[0].close_reason, "improved");
 }
 
-console.log("OK — adscan: persistent episodes, severity bands, culprit/best, effect, new campaigns judged at once, zero-result, unsupported templates, slack summary, hotel Frequency");
+// ── Reach / cost_per_result (Facebook's value per campaign) ──
+const cprOf = (cost: number, results = 1000, spend = 700) => new Map([["awn", { spend, results, cost_per_result: cost }]]);
+const cv = (cost: number, results?: number, spend?: number) => evaluateCpr(rows, T, cprOf(cost, results, spend), LATEST);
+assert.equal(cv(8).length, 1, "only the AWN campaign, never MES / no-template ones");
+assert.deepEqual([cv(8)[0].sev, cv(10)[0].sev, cv(12)[0].sev, cv(5)[0].sev], ["ok", "medium", "critical", "good"], "≤9 ok, ≤11 medium, >11 critical, ≤70% good");
+assert.equal(cv(12)[0].id, "awn", "alert id = campaign id");
+assert.equal(cv(12)[0].templateMetric, "cost_per_result", "the scan tells Reach episodes apart by metric");
+assert.equal(cv(12)[0].value, 12, "Facebook's value as is, not spend ÷ summed reach");
+assert.equal(cv(12)[0].deltaPct, 33);
+assert.equal(cv(0, 0)[0].sev, "critical", "spent, Facebook counted no result");
+assert.equal(cv(0, 0)[0].value, null);
+assert.equal(cv(12, 1000, 50)[0].kind, "ok", "tiny spend is not judged");
+assert.equal(evaluateCpr(rows, T, new Map(), LATEST).length, 0, "no Facebook value = nothing to judge");
+assert.equal(evaluateCpr(rows, T.slice(0, 1), cprOf(12), LATEST).length, 0, "no cost_per_result template = nothing");
+assert.equal(cprTemplateFor("MES | Hotel A", [...T, { ...T[1], campaign_filter: "MES" }]), null, "a daily-row template wins over cost_per_result");
+assert.equal(cprTemplateFor("AWN x", T)?.name, "Reach Campaign");
+
+console.log("OK — adscan: Reach (Facebook cost_per_result), persistent episodes, severity bands, culprit/best, effect, new campaigns judged at once, zero-result, unsupported templates, slack summary, hotel Frequency");

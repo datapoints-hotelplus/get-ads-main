@@ -161,9 +161,9 @@ function Detail({ d, a, reload }: { d: AdscanPayload; a: AdscanAlert; reload: ()
 
       <div className="flex flex-wrap gap-4 items-start">
         <div className="flex-[7_1_560px] min-w-0 space-y-4">
-          {a.unit === "freq" ? (
+          {!a.trend.length ? (
             <div className={`${card} p-5 space-y-2`}>
-              <h2 className="font-semibold">Frequency ทั้งโรงแรม {WINDOW} วันล่าสุด</h2>
+              <h2 className="font-semibold">{a.metric} {a.unit === "freq" ? "ทั้งโรงแรม " : ""}{WINDOW} วันล่าสุด</h2>
               <div className="text-sm text-gray-600">{a.analysis || "อยู่ในเกณฑ์"}</div>
               {a.why && <div className="text-sm">{a.why}</div>}
             </div>
@@ -215,7 +215,7 @@ function Detail({ d, a, reload }: { d: AdscanPayload; a: AdscanAlert; reload: ()
             </div>
           )}
 
-          {a.unit !== "freq" && (
+          {sets.length > 0 && (
           <div className={`${card} p-5 space-y-3`}>
             <div>
               <h2 className="font-semibold">ไล่ดูทีละระดับ (Campaign › Ad Set › Ad)</h2>

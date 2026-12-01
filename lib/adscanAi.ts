@@ -31,6 +31,9 @@ export function alertInput(v: Verdict) {
     ...(v.unit === "freq" && {
       note: "Frequency ของทั้งโรงแรม = impressions ÷ reach (คนไม่ซ้ำข้ามทุก Campaign) ใน 7 วัน ยิ่งสูงแปลว่าคนเดิมเห็นโฆษณาซ้ำมาก ไม่มีตัวเลขแยก Ad Set / Ad และไม่มีกราฟรายวัน — ให้แนะนำเรื่องการซ้อนกันของ Audience, Creative ที่ซ้ำ และงบที่ลงกับกลุ่มเล็กเกินไป",
     }),
+    ...(v.templateMetric === "cost_per_result" && {
+      note: "Cost per Result จาก Facebook ของทั้ง Campaign ใน 7 วัน (Reach Campaign: ผลลัพธ์คือคนที่เข้าถึงแบบไม่ซ้ำ) ไม่มีตัวเลขแยก Ad Set / Ad และไม่มีกราฟรายวัน — ให้แนะนำเรื่องขนาดและการซ้อนกันของ Audience, Placement, Creative และ Budget",
+    }),
   };
 }
 

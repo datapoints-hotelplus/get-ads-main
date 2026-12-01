@@ -6,7 +6,7 @@
  */
 import { getSupabase } from "@/lib/supabase";
 import type { Role } from "@/lib/access";
-import { FOLLOW_DAYS, TREND_DAYS, bySev, evaluate, evaluateFrequency, type AccountReach, type RawRow, type Template, type Verdict } from "@/lib/adscan";
+import { FOLLOW_DAYS, TREND_DAYS, bySev, evaluate, evaluateCpr, evaluateFrequency, type AccountReach, type CampaignCpr, type RawRow, type Template, type Verdict } from "@/lib/adscan";
 import { EXCLUDED_ACCOUNTS, RAW_COLS as COLS, addDays, scanPending } from "@/lib/adscanScan";
 
 export type Action = {
@@ -102,8 +102,14 @@ export async function loadAdscan(userId: string, role: Role): Promise<AdscanPayl
   if (fErr && !/adscan_freq/.test(fErr.message)) throw new Error(fErr.message);
   if (fErr) needsMigration ??= "046_adscan_frequency.sql";
   for (const r of fr ?? []) reach.set(r.account_id as string, { reach: Number(r.reach), impressions: Number(r.impressions) });
+  // Reach campaigns: Facebook's cost_per_result stored by the scan for this data date.
+  const cpr = new Map<string, CampaignCpr>();
+  const { data: cr, error: cErr } = await sb.from("adscan_cpr").select("campaign_id,spend,results,cost_per_result").eq("data_date", latest).in("account_id", bare);
+  if (cErr && !/adscan_cpr/.test(cErr.message)) throw new Error(cErr.message);
+  if (cErr) needsMigration ??= "047_adscan_cpr.sql";
+  for (const r of cr ?? []) cpr.set(r.campaign_id as string, { spend: Number(r.spend), results: Number(r.results), cost_per_result: Number(r.cost_per_result) });
   const tpls = (templates ?? []) as Template[];
-  const verdicts = [...evaluate(rows, tpls, latest), ...evaluateFrequency(rows, tpls, reach, latest)].sort(bySev);
+  const verdicts = [...evaluate(rows, tpls, latest), ...evaluateFrequency(rows, tpls, reach, latest), ...evaluateCpr(rows, tpls, cpr, latest)].sort(bySev);
 
   const cutoff = Date.now() - FOLLOW_DAYS * 864e5;
   const alerts = verdicts.map((v): AdscanAlert => {

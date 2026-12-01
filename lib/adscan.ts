@@ -11,7 +11,7 @@
  *   - Window: the last WINDOW days that have data (not "today" — the sync can lag).
  *
  * Cost-per-result templates are judged per campaign from the daily rows.
- * Reach (cost_per_result on AWN) isn't. Frequency is judged per HOTEL
+ * Reach (cost_per_result on AWN) uses Facebook's own value (evaluateCpr). Frequency is judged per HOTEL
  * (evaluateFrequency): it needs de-duplicated reach over the window, which daily
  * rows can't give — summing daily reach counts the same person every day — so the
  * reach comes from Facebook at account level, the way Portfolio gets it.
@@ -104,17 +104,13 @@ const node = (name: string, a: Agg, total: number, sub?: string): Node => ({
   cpr: costOf(a), cpm: a.impr > 0 ? (a.spend / a.impr) * 1000 : null, ctr: a.impr > 0 ? (a.clicks / a.impr) * 100 : null, mark: "",
 });
 
+/** A lower-is-better template with both limits whose campaign_filter prefix matches the name. */
+const usable = (t: Template, campaignName: string) =>
+  t.direction === "lower_better" && t.green_min != null && t.yellow_min != null &&
+  (t.campaign_filter ?? "").split(",").map((p) => p.trim()).filter(Boolean).some((p) => campaignName.startsWith(p));
+
 export function templateFor(campaignName: string, templates: Template[]): Template | null {
-  return (
-    templates.find(
-      (t) =>
-        RESULT_COL[t.metric] &&
-        t.direction === "lower_better" &&
-        t.green_min != null &&
-        t.yellow_min != null &&
-        (t.campaign_filter ?? "").split(",").map((p) => p.trim()).filter(Boolean).some((p) => campaignName.startsWith(p)),
-    ) ?? null
-  );
+  return templates.find((t) => RESULT_COL[t.metric] && usable(t, campaignName)) ?? null;
 }
 
 /**
@@ -314,6 +310,74 @@ export function evaluateFrequency(rows: RawRow[], templates: Template[], reach: 
       why: kind === "issue" ? `${fb.impressions.toLocaleString("en-US")} impressions ต่อ ${fb.reach.toLocaleString("en-US")} คน (นับคนไม่ซ้ำทุก Campaign ของโรงแรม)` + (top.length ? ` · Campaign ที่ลงโฆษณามากสุด: ${top.join(", ")}` : "") : "",
       effect: "",
       analysis: kind === "issue" ? `ตัวเลขทั้งโรงแรม ไม่ใช่รายแคมเปญ: Reach ไม่ซ้ำข้ามทุก Campaign จาก Facebook ${WINDOW} วันล่าสุด เหมือนหน้า Portfolio` : "",
+    });
+  }
+  return out.sort(bySev);
+}
+
+// ── Facebook cost_per_result (Reach / AWN) ──
+
+/**
+ * Templates on "cost_per_result" (Reach on AWN) can't be judged from daily rows:
+ * Reach counts unique people, so summing days counts the same person every day.
+ * The value comes from Facebook per campaign over the window — the Ads Manager
+ * "Cost per result" Portfolio shows — fetched by the scan and stored in adscan_cpr.
+ * Alert id = campaign_id, episode metric = CPR_METRIC (how the scan tells them apart).
+ */
+export const CPR_METRIC = "cost_per_result";
+export type CampaignCpr = { spend: number; results: number; cost_per_result: number };
+
+/** The cost_per_result template for a campaign, unless a daily-row template already judges it. */
+export function cprTemplateFor(campaignName: string, templates: Template[]): Template | null {
+  if (templateFor(campaignName, templates)) return null;
+  return templates.find((t) => t.metric === CPR_METRIC && usable(t, campaignName)) ?? null;
+}
+
+/** One verdict per campaign matching a cost_per_result template that has a Facebook value for the window. */
+export function evaluateCpr(rows: RawRow[], templates: Template[], cpr: Map<string, CampaignCpr>, latest: string): Verdict[] {
+  const windowFrom = addDays(latest, -(WINDOW - 1));
+  const byCampaign = new Map<string, RawRow[]>();
+  for (const r of rows) {
+    if (r.date_start < windowFrom || r.date_start > latest) continue;
+    (byCampaign.get(r.campaign_id) ?? byCampaign.set(r.campaign_id, []).get(r.campaign_id)!).push(r);
+  }
+
+  const out: Verdict[] = [];
+  for (const [cid, win] of byCampaign) {
+    const first = win[0];
+    const t = cprTemplateFor(first.campaign_name, templates);
+    const fb = cpr.get(cid);
+    if (!t || !fb || !(fb.spend > 0)) continue;
+    const green = Number(t.green_min), yellow = Number(t.yellow_min);
+    const dec = green < 10 ? 2 : 0;
+    const value = fb.results > 0 && fb.cost_per_result > 0 ? fb.cost_per_result : null;
+    const impr = win.reduce((s, r) => s + (+r.impressions || 0), 0);
+    const tree: Verdict["tree"] = { name: first.campaign_name, spend: fb.spend, share: 100, res: fb.results, cpr: value, cpm: impr > 0 ? (fb.spend / impr) * 1000 : null, ctr: null, mark: "", sets: [] };
+    const deltaPct = value != null ? Math.round(((value - green) / green) * 100) : null;
+    const base = {
+      id: cid, hotel: first.account_name, hotelId: "act_" + first.account_id, campaign: first.campaign_name,
+      template: t.name, templateMetric: t.metric, metric: "Cost per Result", resLabel: "Results", green, yellow, dec,
+      windowFrom, windowTo: latest, dataDays: new Set(win.map((r) => r.date_start)).size, spend: fb.spend, res: fb.results, value,
+      deltaPct, level: "Ad Set" as const, dates: [], trend: [], band: null, tree,
+    };
+    if (fb.spend < MIN_SPEND) {
+      out.push({ ...base, kind: "ok", sev: "ok", headline: `Spend ${WINDOW} วัน ${money(fb.spend, 0)} น้อยเกินกว่าจะตัดสิน`, action: "", why: "", effect: "", analysis: "" });
+      continue;
+    }
+    const sev: Sev = value == null || !cmp(value, t.yellow_op, yellow) ? "critical"
+      : !cmp(value, t.green_op, green) ? "medium" : value <= green * GOOD_MARGIN ? "good" : "ok";
+    const kind = sev === "critical" || sev === "medium" ? "issue" : sev === "good" ? "good" : "ok";
+    const v = money(value, dec);
+    out.push({
+      ...base, kind, sev,
+      headline: value == null ? `ใช้งบ ${money(fb.spend, 0)} แต่ Facebook ยังไม่นับผลลัพธ์เลยใน ${WINDOW} วัน`
+        : kind === "issue" ? `Cost per Result ${v} (เกณฑ์ ≤ ${money(green, dec)})`
+        : kind === "good" ? `Cost per Result ${v} ถูกกว่าเกณฑ์ ${Math.abs(deltaPct ?? 0)}%` : `Cost per Result ${v} อยู่ในเกณฑ์`,
+      action: kind === "issue" ? "ตรวจ Audience, Placement และ Creative ของ Campaign — กลุ่มเป้าหมายแคบหรือซ้อนกับ Campaign อื่นทำให้ต้นทุนการเข้าถึงสูงขึ้น"
+        : kind === "good" ? "พิจารณาเพิ่ม Budget ให้ Campaign นี้" : "",
+      why: kind === "ok" ? "" : `Spend ${money(fb.spend, 0)} ได้ผลลัพธ์ ${fb.results.toLocaleString("en-US")} (ตัวเลข Facebook ${WINDOW} วันล่าสุด)`,
+      effect: "",
+      analysis: `Cost per result จาก Facebook ${WINDOW} วันล่าสุด แบบเดียวกับ Ads Manager และหน้า Portfolio — ไม่มีกราฟรายวันและไม่แยก Ad Set / Ad เพราะผลลัพธ์ (Reach) นับคนไม่ซ้ำ รวมรายวันไม่ได้`,
     });
   }
   return out.sort(bySev);
