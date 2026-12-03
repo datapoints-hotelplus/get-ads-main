@@ -10,6 +10,7 @@ import {
   flexRender,
   type ColumnDef,
   type SortingState,
+  type Table,
 } from "@tanstack/react-table";
 import { Chart } from "react-google-charts";
 import ReactSelect from "react-select";
@@ -541,6 +542,27 @@ function heatCell(value: number, min: number, max: number, col: string) {
   return `rgba(${rgb},${(t * 0.55 + 0.05).toFixed(2)})`;
 }
 
+/**
+ * Download every row of a table (all pages, current sort) as CSV: the visible columns
+ * with raw numbers (so non-admins get no spend column), plus the names the cell only
+ * shows as a subtitle. BOM so Excel reads Thai.
+ */
+function exportCsv<T>(table: Table<T>, filename: string, extra: [string, keyof T][]) {
+  const [name, ...rest] = table.getVisibleLeafColumns().filter((c) => c.id !== "row_number");
+  const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [
+    [String(name.columnDef.header), ...extra.map(([label]) => label), ...rest.map((c) => String(c.columnDef.header))].map(q).join(","),
+    ...table.getSortedRowModel().rows.map((r) =>
+      [r.getValue(name.id), ...extra.map(([, k]) => r.original[k]), ...rest.map((c) => r.getValue(c.id))].map(q).join(","),
+    ),
+  ];
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 function HeatmapTable({
   rows,
   hideSpend = false,
@@ -770,6 +792,12 @@ function HeatmapTable({
 
       {/* Pagination */}
       <div className="flex items-center justify-end gap-3 px-4 py-3 border-t border-gray-200 text-xs text-gray-500">
+        <button
+          onClick={() => exportCsv(table, "facebook-adsets.csv", [["Ad Set", "adset_name"]])}
+          className="mr-auto px-3 py-1 rounded border border-gray-300 text-gray-700 hover:bg-gray-100"
+        >
+          Export CSV
+        </button>
         <span>
           {start} - {end} / {totalRows.toLocaleString("th-TH")}
         </span>
@@ -1056,6 +1084,12 @@ function AdHeatmapTable({
 
       {/* Pagination */}
       <div className="flex items-center justify-end gap-3 px-4 py-3 border-t border-gray-200 text-xs text-gray-500">
+        <button
+          onClick={() => exportCsv(table, "facebook-ads.csv", [["Ad Set", "adset_name"], ["Campaign", "campaign_name"]])}
+          className="mr-auto px-3 py-1 rounded border border-gray-300 text-gray-700 hover:bg-gray-100"
+        >
+          Export CSV
+        </button>
         <span>
           {start} - {end} / {totalRows.toLocaleString("th-TH")}
         </span>
