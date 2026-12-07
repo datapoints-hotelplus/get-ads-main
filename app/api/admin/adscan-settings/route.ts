@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { WEBHOOK_PREFIX, getSlackLabels, getSlackSettings, saveSlackLabels, saveSlackSettings } from "@/lib/adscanSlack";
-import { SLACK_LABELS_DEFAULT, slackLabelsFromForm, slackTemplateFromLabels } from "@/lib/adscan";
+import { WEBHOOK_PREFIX, getSlackLabels, getSlackSettings, getSpendAccounts, saveSlackLabels, saveSlackSettings, saveSpendAccounts } from "@/lib/adscanSlack";
+import { SLACK_LABELS_DEFAULT, cleanSpendAccounts, slackLabelsFromForm, slackTemplateFromLabels } from "@/lib/adscan";
+import { getSupabase } from "@/lib/supabase";
 import { previewSummary } from "@/lib/adscanScan";
 import { logAccess } from "@/lib/accessLog";
 
@@ -15,30 +16,50 @@ async function status() {
     enabled: s.enabled, hasUrl: !!s.url, urlMasked: s.url ? mask(s.url) : null,
     labels: { ...SLACK_LABELS_DEFAULT, ...saved }, labelDefaults: SLACK_LABELS_DEFAULT,
     template: slackTemplateFromLabels(saved), // the whole message as the one editable text
+    spendAccounts: await getSpendAccounts(),
   };
+}
+
+/** Accounts the admin can pick for the spend summary: Facebook pages synced, TikTok advertisers connected. */
+async function accountOptions() {
+  const sb = getSupabase();
+  const [fb, tt] = await Promise.all([
+    sb.from("ads_allpage").select("account_id,account_name").order("account_name"),
+    sb.from("tiktok_advertisers").select("advertiser_id,advertiser_name").order("advertiser_name"),
+  ]);
+  return [
+    ...(fb.data ?? []).map((r) => ({ platform: "facebook", id: String(r.account_id).replace(/^act_/, ""), name: String(r.account_name ?? r.account_id) })),
+    ...(tt.data ?? []).map((r) => ({ platform: "tiktok", id: String(r.advertiser_id), name: String(r.advertiser_name ?? r.advertiser_id) })),
+  ];
 }
 
 /** GET /api/admin/adscan-settings — Slack status + message wording. Never returns the full webhook URL. Admin only (proxy). */
 export async function GET() {
-  return NextResponse.json(await status());
+  return NextResponse.json({ ...(await status()), accountOptions: await accountOptions() });
 }
 
 /**
  * POST /api/admin/adscan-settings
  *   { url?: string, enabled?: boolean }  → save
  *   { labels: { template, fresh, … } }   → save the message ({} = back to defaults); `template` is the whole message as text
- *   { previewLabels: {...} }             → the message built from live data with that wording; sends and saves nothing
+ *   { previewLabels: {...}, spendAccounts? } → the message built from live data with that wording (and those accounts); sends and saves nothing
+ *   { spendAccounts: [...] }             → save the accounts summed at the end of the message ([] = none)
  * Every save is written to ads_user_access_logs (who, IP, when) — shown on /admin/logs.
  */
 export async function POST(req: NextRequest) {
-  const b = (await req.json().catch(() => ({}))) as { url?: string; enabled?: boolean; labels?: unknown; previewLabels?: unknown };
+  const b = (await req.json().catch(() => ({}))) as { url?: string; enabled?: boolean; labels?: unknown; previewLabels?: unknown; spendAccounts?: unknown };
   try {
+    if (b.spendAccounts !== undefined && b.previewLabels === undefined) {
+      await logAccess(req, "adscan_slack_spend_save");
+      await saveSpendAccounts(cleanSpendAccounts(b.spendAccounts));
+      return NextResponse.json(await status());
+    }
     if (b.previewLabels !== undefined || b.labels !== undefined) {
       // Say why a bad template is refused (line number + reason) instead of silently using defaults.
       const { labels, error, line } = slackLabelsFromForm(b.previewLabels ?? b.labels);
       if (error) return NextResponse.json({ error, line }, { status: 400 });
       if (b.previewLabels !== undefined) {
-        const text = await previewSummary(labels);
+        const text = await previewSummary(labels, b.spendAccounts === undefined ? undefined : cleanSpendAccounts(b.spendAccounts));
         return NextResponse.json({ text: text ?? "ยังไม่มีข้อมูลที่ตรวจแล้ว จึงยังสร้างตัวอย่างไม่ได้" });
       }
       await logAccess(req, "adscan_slack_labels_save");

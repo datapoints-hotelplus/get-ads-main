@@ -6,11 +6,12 @@
  * is saved, notifySlack() is a no-op and never breaks the scan.
  */
 import { getSupabase } from "@/lib/supabase";
-import { SLACK_LABELS_DEFAULT, cleanSlackLabels, type SlackLabels } from "@/lib/adscan";
+import { SLACK_LABELS_DEFAULT, cleanSlackLabels, cleanSpendAccounts, type SlackLabels, type SpendAccount } from "@/lib/adscan";
 
 const LABELS_KEY = "slack_labels";
 const URL_KEY = "slack_webhook_url";
 const ENABLED_KEY = "slack_enabled";
+const SPEND_KEY = "slack_spend_accounts";
 export const WEBHOOK_PREFIX = "https://hooks.slack.com/";
 
 export type SlackSettings = { url: string | null; enabled: boolean };
@@ -53,6 +54,25 @@ export async function saveSlackLabels(all: Partial<SlackLabels>) {
   const { error } = Object.keys(labels).length
     ? await sb.from("adscan_settings").upsert({ key: LABELS_KEY, value: JSON.stringify(labels), updated_at: new Date().toISOString() })
     : await sb.from("adscan_settings").delete().eq("key", LABELS_KEY);
+  if (error) throw new Error(error.message);
+}
+
+/** Accounts whose daily / month-to-date spend is appended to the Slack message (JSON in adscan_settings). */
+export async function getSpendAccounts(): Promise<SpendAccount[]> {
+  const { data, error } = await getSupabase().from("adscan_settings").select("value").eq("key", SPEND_KEY).maybeSingle();
+  if (error || !data?.value) return [];
+  try {
+    return cleanSpendAccounts(JSON.parse(data.value as string));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSpendAccounts(accounts: SpendAccount[]) {
+  const sb = getSupabase();
+  const { error } = accounts.length
+    ? await sb.from("adscan_settings").upsert({ key: SPEND_KEY, value: JSON.stringify(accounts), updated_at: new Date().toISOString() })
+    : await sb.from("adscan_settings").delete().eq("key", SPEND_KEY);
   if (error) throw new Error(error.message);
 }
 

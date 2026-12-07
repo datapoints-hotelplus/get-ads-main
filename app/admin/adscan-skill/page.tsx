@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactSelect from "react-select";
 import AppHeader from "@/app/components/AppHeader";
 import type { AdscanPayload } from "@/lib/adscanData";
+import type { SpendAccount } from "@/lib/adscan";
 
 type SkillRow = { version: number; model: string; prompt: string; note: string | null; is_active: boolean; created_at: string; by: string };
 const card = "bg-white border border-gray-200 rounded-xl shadow-sm";
@@ -133,6 +134,9 @@ export default function AdscanSkillAdmin() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [labelsErr, setLabelsErr] = useState<SlackErr | null>(null);
   const [labelsOk, setLabelsOk] = useState("");
+  const [spendForm, setSpendForm] = useState<SpendAccount[]>([]);
+  const [accountOptions, setAccountOptions] = useState<{ platform: SpendAccount["platform"]; id: string; name: string }[]>([]);
+  const [spendMsg, setSpendMsg] = useState("");
   const templateRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!helpOpen) return;
@@ -192,6 +196,8 @@ export default function AdscanSkillAdmin() {
       .then((d) => {
         setSlack(d);
         setLabelsForm({ ...d.labels, template: d.template });
+        setSpendForm(d.spendAccounts ?? []);
+        setAccountOptions(d.accountOptions ?? []);
       })
       .catch(() => {});
     fetch("/api/admin/adscan-models")
@@ -451,7 +457,7 @@ export default function AdscanSkillAdmin() {
               <button
                 disabled={!!busy}
                 onClick={() => runLabels("labelpreview", async () => {
-                  const j = await slackCall({ previewLabels: labelsForm });
+                  const j = await slackCall({ previewLabels: labelsForm, spendAccounts: spendForm });
                   setLabelsPreview(j.text);
                 })}
                 className="px-4 min-h-11 rounded-lg border border-secondary text-secondary font-semibold disabled:opacity-40"
@@ -478,6 +484,62 @@ export default function AdscanSkillAdmin() {
                 <div className="bg-gray-50 rounded-lg p-3 text-sm whitespace-pre-wrap"><SlackText text={labelsPreview} /></div>
               </div>
             )}
+          </div>
+
+          <div className="border-t border-gray-100 pt-3 space-y-3">
+            <div>
+              <h3 className="font-semibold text-sm">สรุปยอดรายบัญชี (ต่อท้ายข้อความ)</h3>
+              <p className="text-xs text-gray-500">
+                แต่ละบัญชีแสดงจำนวนแคมเปญที่มี spend ในวันข้อมูล, Spend ของวันนั้น และยอดสะสมตั้งแต่วันที่ 1 ของเดือน
+                ถ้าใส่คำของแคมเปญ Lead (เช่น LEAD) จะแสดง Lead และ Spend เฉพาะแคมเปญที่ชื่อมีคำนั้นด้วย (เฉพาะ Facebook) · กด “ดูตัวอย่าง” ด้านบนเพื่อดูผลก่อนบันทึก
+              </p>
+            </div>
+            {spendForm.map((a, i) => {
+              const set = (patch: Partial<SpendAccount>) => setSpendForm(spendForm.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+              return (
+                <div key={`${a.platform}-${a.id}`} className="flex flex-wrap items-end gap-2 rounded-lg border border-gray-200 p-3">
+                  <div className="text-xs text-gray-500 w-full">{a.platform === "tiktok" ? "TikTok" : "Facebook"} · ID {a.id}</div>
+                  <label className="block text-sm flex-1 min-w-[180px]">
+                    <span className="text-gray-600">ชื่อที่แสดง</span>
+                    <input value={a.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                  {a.platform === "facebook" && (
+                    <label className="block text-sm w-48">
+                      <span className="text-gray-600">คำในชื่อแคมเปญ Lead</span>
+                      <input value={a.leadKeyword} maxLength={40} placeholder="เว้นว่าง = ไม่แสดง Lead" onChange={(e) => set({ leadKeyword: e.target.value })} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+                    </label>
+                  )}
+                  <button type="button" onClick={() => setSpendForm(spendForm.filter((_, j) => j !== i))} className="px-3 min-h-10 rounded-lg border border-gray-300 text-sm text-red-600">
+                    ลบ
+                  </button>
+                </div>
+              );
+            })}
+            <ReactSelect
+              instanceId="adscan-spend-account"
+              isLoading={!slack}
+              options={accountOptions.filter((o) => !spendForm.some((a) => a.platform === o.platform && a.id === o.id))
+                .map((o) => ({ value: `${o.platform}:${o.id}`, label: `${o.platform === "tiktok" ? "TikTok" : "Facebook"} · ${o.name}`, o }))}
+              value={null}
+              onChange={(x) => x && setSpendForm([...spendForm, { ...x.o, leadKeyword: "" }])}
+              placeholder="+ เพิ่มบัญชี (พิมพ์ค้นหาชื่อ)…"
+              noOptionsMessage={() => "ไม่พบบัญชี"}
+            />
+            <div className="flex flex-wrap gap-2 justify-end items-center">
+              {spendMsg && <span role="status" className="text-sm text-green-700">{spendMsg}</span>}
+              <button
+                disabled={!!busy}
+                onClick={() => run("spendsave", async () => {
+                  setSpendMsg("");
+                  const j = await slackCall({ spendAccounts: spendForm });
+                  setSpendForm(j.spendAccounts ?? []);
+                  setSpendMsg("บันทึกบัญชีแล้ว จะใช้กับการแจ้งเตือนรอบถัดไป");
+                })}
+                className="px-4 min-h-11 rounded-lg bg-secondary text-white font-semibold disabled:opacity-40"
+              >
+                {busy === "spendsave" ? "กำลังบันทึก…" : "บันทึกบัญชี"}
+              </button>
+            </div>
           </div>
         </div>
 

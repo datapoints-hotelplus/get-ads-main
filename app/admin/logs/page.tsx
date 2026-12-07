@@ -18,6 +18,7 @@ const ACTION_TH: Record<string, string> = {
   adscan_slack_test: "Slack — ส่งข้อความทดสอบ",
   adscan_slack_summary: "Slack — ส่งสรุปล่าสุด",
   adscan_slack_save_url: "Slack — บันทึก Webhook URL",
+  adscan_slack_spend_save: "Slack — บันทึกบัญชีสรุปยอด",
   adscan_slack_enable: "Slack — เปิดการแจ้งเตือน",
   adscan_slack_disable: "Slack — ปิดการแจ้งเตือน",
   adscan_slack_save: "Slack — บันทึกการตั้งค่า",

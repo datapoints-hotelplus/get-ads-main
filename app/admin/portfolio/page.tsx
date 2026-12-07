@@ -15,7 +15,13 @@ type Template = {
   green_op: "<" | "<=" | ">" | ">=";
   yellow_op: "<" | "<=" | ">" | ">=";
   campaign_filter: string | null;
+  threshold_mode?: "fixed" | "average"; // missing until migration 048 runs
+  yellow_pct?: number | null;
+  red_pct?: number | null;
 };
+
+const pctLabel = (t: Template) =>
+  [t.yellow_pct != null && `🟡 ≥ ${t.yellow_pct}%`, t.red_pct != null && `🔴 ≥ ${t.red_pct}%`].filter(Boolean).join(" ") || "ยังไม่ตั้ง %";
 
 type Profile = {
   id: string;
@@ -89,6 +95,9 @@ export default function AdminPortfolioPage() {
     green_op: ">=",
     yellow_op: ">=",
     campaign_filter: "",
+    threshold_mode: "fixed",
+    yellow_pct: "",
+    red_pct: "",
   });
 
   // ── Profiles ───────────────────────────────────────────────────────────────
@@ -157,6 +166,9 @@ export default function AdminPortfolioPage() {
         green_op: newTpl.green_op,
         yellow_op: newTpl.yellow_op,
         campaign_filter: newTpl.campaign_filter || null,
+        threshold_mode: newTpl.threshold_mode,
+        yellow_pct: newTpl.yellow_pct ? Number(newTpl.yellow_pct) : null,
+        red_pct: newTpl.red_pct ? Number(newTpl.red_pct) : null,
       }),
     });
     const data = await res.json();
@@ -172,6 +184,9 @@ export default function AdminPortfolioPage() {
         green_op: ">=",
         yellow_op: ">=",
         campaign_filter: "",
+        threshold_mode: "fixed",
+        yellow_pct: "",
+        red_pct: "",
       });
       await fetchTemplates();
     }
@@ -397,6 +412,32 @@ export default function AdminPortfolioPage() {
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">
+                    วิธีตัดสี
+                  </label>
+                  <select
+                    value={newTpl.threshold_mode}
+                    onChange={(e) => setNewTpl((p) => ({ ...p, threshold_mode: e.target.value }))}
+                    className="input w-full"
+                  >
+                    <option value="fixed">ค่าคงที่ (Green / Yellow)</option>
+                    <option value="average">เทียบค่าเฉลี่ยของทุก account ที่แสดง (%)</option>
+                  </select>
+                </div>
+                {newTpl.threshold_mode === "average" ? (
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">
+                      แย่กว่าค่าเฉลี่ยกี่ % ถึงเป็น 🟡 / 🔴
+                    </label>
+                    <div className="flex gap-1 items-center">
+                      <input type="number" min="0" step="any" value={newTpl.yellow_pct} onChange={(e) => setNewTpl((p) => ({ ...p, yellow_pct: e.target.value }))} placeholder="🟡 เช่น 20" aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input flex-1 min-w-0" />
+                      <input type="number" min="0" step="any" value={newTpl.red_pct} onChange={(e) => setNewTpl((p) => ({ ...p, red_pct: e.target.value }))} placeholder="🔴 เช่น 40" aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input flex-1 min-w-0" />
+                      <span className="text-xs text-gray-400">%</span>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1">
                     🟢 Green
                   </label>
                   <div className="flex gap-1">
@@ -453,6 +494,8 @@ export default function AdminPortfolioPage() {
                     />
                   </div>
                 </div>
+                  </>
+                )}
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">
                     Campaign Filter (prefix)
@@ -506,6 +549,7 @@ export default function AdminPortfolioPage() {
                       <th className="px-4 py-3 font-medium">Target</th>
                       <th className="px-4 py-3 font-medium">🟢 Green</th>
                       <th className="px-4 py-3 font-medium">🟡 Yellow</th>
+                      <th className="px-4 py-3 font-medium">วิธีตัดสี</th>
                       <th className="px-4 py-3 font-medium">Campaign Filter</th>
                       <th className="px-4 py-3 font-medium text-right">Actions</th>
                     </tr>
@@ -684,6 +728,23 @@ export default function AdminPortfolioPage() {
                               </div>
                             </td>
                             <td className="px-4 py-2">
+                              <select
+                                value={editTpl.threshold_mode ?? "fixed"}
+                                onChange={(e) => setEditTpl((p) => p && { ...p, threshold_mode: e.target.value as "fixed" | "average" })}
+                                aria-label="วิธีตัดสี"
+                                className="input w-full min-w-[9rem]"
+                              >
+                                <option value="fixed">ค่าคงที่</option>
+                                <option value="average">เทียบค่าเฉลี่ย</option>
+                              </select>
+                              {editTpl.threshold_mode === "average" && (
+                                <div className="flex gap-1 mt-1 items-center">
+                                  <input type="number" min="0" step="any" value={numField(editTpl.yellow_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, yellow_pct: e.target.value ? Number(e.target.value) : null })} placeholder="🟡 %" aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
+                                  <input type="number" min="0" step="any" value={numField(editTpl.red_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, red_pct: e.target.value ? Number(e.target.value) : null })} placeholder="🔴 %" aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-2">
                               <input
                                 value={editTpl.campaign_filter ?? ""}
                                 onChange={(e) =>
@@ -740,6 +801,9 @@ export default function AdminPortfolioPage() {
                               {t.yellow_min !== null
                                 ? `${t.yellow_op} ${t.yellow_min}`
                                 : "—"}
+                            </td>
+                            <td className="px-4 py-3 text-gray-500 text-xs">
+                              {t.threshold_mode === "average" ? <>เทียบค่าเฉลี่ย<br />{pctLabel(t)}</> : "ค่าคงที่"}
                             </td>
                             <td className="px-4 py-3 text-gray-500 font-mono text-xs">
                               {t.campaign_filter ?? "—"}

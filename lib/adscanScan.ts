@@ -10,8 +10,8 @@
  * Scanning never posts to Slack — see sendDailySummary().
  */
 import { getSupabase } from "@/lib/supabase";
-import { CPR_METRIC, FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, type CampaignCpr, slackSummary, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
-import { getSlackLabels, getSlackSettings, notifySlack } from "@/lib/adscanSlack";
+import { CPR_METRIC, FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, type CampaignCpr, slackSummary, spendBlock, spendSection, type SpendAccount, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
+import { getSlackLabels, getSlackSettings, getSpendAccounts, notifySlack } from "@/lib/adscanSlack";
 import { fetchAccountCampaignInsights, fetchAccountReachByAccount } from "@/lib/facebook";
 import { getFacebookAccessToken } from "@/lib/facebook-token";
 
@@ -272,12 +272,34 @@ async function sendSummary(day: string): Promise<void> {
 }
 
 /** The summary text for the newest scanned date, with the given (unsaved) wording. Sends nothing. */
-export async function previewSummary(labels: Partial<SlackLabels>): Promise<string | null> {
+export async function previewSummary(labels: Partial<SlackLabels>, spend?: SpendAccount[]): Promise<string | null> {
   const { data: last } = await getSupabase().from("adscan_scans").select("data_date").order("data_date", { ascending: false }).limit(1).maybeSingle();
-  return last?.data_date ? buildSummary(last.data_date as string, labels) : null;
+  return last?.data_date ? buildSummary(last.data_date as string, labels, spend) : null;
 }
 
-async function buildSummary(day: string, labels?: Partial<SlackLabels>): Promise<string> {
+/** Daily rows of one account from the 1st of `day`'s month to `day`, paged past Supabase's 1000-row cap. */
+async function spendRows(a: SpendAccount, day: string) {
+  const sb = getSupabase();
+  const from = day.slice(0, 8) + "01";
+  const out: { date: string; campaign: string; campaignId: string; spend: number; leads: number }[] = [];
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = a.platform === "facebook"
+      ? await sb.from("ads_rawdata").select("date_start,campaign_id,campaign_name,spend,leads")
+        .in("account_id", [a.id, `act_${a.id}`]).gte("date_start", from).lte("date_start", day).order("id").range(off, off + 999)
+      : await sb.from("tiktok_ads_rawdata").select("stat_time_day,campaign_id,campaign_name,spend")
+        .eq("advertiser_id", a.id).gte("stat_time_day", from).lte("stat_time_day", day).order("id").range(off, off + 999);
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as Record<string, unknown>[]) {
+      out.push({
+        date: String(r.date_start ?? r.stat_time_day), campaign: String(r.campaign_name ?? ""), campaignId: String(r.campaign_id ?? ""),
+        spend: Number(r.spend) || 0, leads: Number(r.leads) || 0,
+      });
+    }
+    if ((data ?? []).length < 1000) return out;
+  }
+}
+
+async function buildSummary(day: string, labels?: Partial<SlackLabels>, spend?: SpendAccount[]): Promise<string> {
   const sb = getSupabase();
   // Open episodes only: recovered / stopped campaigns are no longer sent to Slack.
   const { data: open, error: oErr } = await sb.from("adscan_alerts").select("*").is("closed_at", null);
@@ -312,9 +334,11 @@ async function buildSummary(day: string, labels?: Partial<SlackLabels>): Promise
   }
 
   const site = process.env.NEXT_PUBLIC_APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null);
-  return slackSummary({
+  const accounts = spend ?? (await getSpendAccounts());
+  const blocks = await Promise.all(accounts.map(async (a) => spendBlock(a, day, await spendRows(a, day))));
+  return [slackSummary({
     day, created: eps.filter((e) => e.first_seen === day), touched: eps.filter((e) => e.first_seen !== day),
     names, owners: await loadOwners(), link: site ? `${site}/adscan` : null,
     labels: labels ?? (await getSlackLabels()), acted,
-  });
+  }), ...spendSection(day, blocks)].join("\n");
 }

@@ -3,7 +3,7 @@
  * Run: node --experimental-strip-types lib/adscan.check.ts
  */
 import assert from "node:assert/strict";
-import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict } from "./adscan.ts";
+import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, cleanSpendAccounts, spendBlock, spendSection, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict } from "./adscan.ts";
 
 const T: Template[] = [
   { name: "Message Campaign", metric: "cost_per_message", direction: "lower_better", green_min: 54, yellow_min: 66, green_op: "<=", yellow_op: "<=", campaign_filter: "MES" },
@@ -253,5 +253,27 @@ assert.equal(evaluateCpr(rows, T, new Map(), LATEST).length, 0, "no Facebook val
 assert.equal(evaluateCpr(rows, T.slice(0, 1), cprOf(12), LATEST).length, 0, "no cost_per_result template = nothing");
 assert.equal(cprTemplateFor("MES | Hotel A", [...T, { ...T[1], campaign_filter: "MES" }]), null, "a daily-row template wins over cost_per_result");
 assert.equal(cprTemplateFor("AWN x", T)?.name, "Reach Campaign");
+
+// Per-account spend summary
+const acc = cleanSpendAccounts([
+  { platform: "facebook", id: "act_1378870469122933", name: " H+ Marcom ", leadKeyword: "LEAD" },
+  { platform: "facebook", id: "1378870469122933" }, // duplicate
+  { platform: "tiktok", id: "7208846464850608129", name: "B2B TikTok", leadKeyword: "LEAD" },
+  { platform: "x", id: "1" }, { platform: "facebook", id: "abc" }, null,
+]);
+assert.deepEqual(acc.map((a) => [a.platform, a.id, a.name, a.leadKeyword]), [["facebook", "1378870469122933", "H+ Marcom", "LEAD"], ["tiktok", "7208846464850608129", "B2B TikTok", ""]], "act_ dropped, dupes / bad rows out, no lead keyword on TikTok");
+const sr = (date: string, campaign: string, spend: number, leads = 0) => ({ date, campaign, campaignId: campaign, spend, leads });
+const fbRows = [sr("2026-12-05", "LEAD | A", 100, 2), sr("2026-12-06", "LEAD | A", 60, 1), sr("2026-12-06", "LEAD | A", 40, 2), sr("2026-12-06", "Eng | B", 50), sr("2026-12-06", "lead old", 0, 1), sr("2026-12-06", "Off", 0)];
+const fb = spendBlock(acc[0], "2026-12-06", fbRows);
+assert.deepEqual(fb.day, { campaigns: 2, spend: 150, leadSpend: 100, leads: 4 }, "runs = spent today (ad rows of one campaign once); lead match ignores case");
+assert.deepEqual(fb.mtd, { spend: 250, leadSpend: 200, leads: 6 });
+const tt = spendBlock(acc[1], "2026-12-06", [sr("2026-12-05", "x", 10)]);
+assert.equal(tt.day, null, "no rows on the data date = not synced yet");
+const txt = spendSection("2026-12-06", [fb, tt]).join("\n");
+assert.match(txt, /\*H\+ Marcom\* \(Facebook · ID 1378870469122933\)\n• แคมเปญที่รัน: 2\n• Lead \(แคมเปญ LEAD\): 4 · สะสม 6\n• Spend แคมเปญ LEAD: 100\.00 · สะสม 200\.00\n• Spend รวม: 150\.00 · สะสม 250\.00/);
+assert.match(txt, /สะสม 1–6 ธ\.ค\./);
+assert.match(txt, /\*B2B TikTok\* \(TikTok · ID 7208846464850608129\)\n• ยังไม่มีข้อมูลของวันที่ 6 ธ\.ค\.\n• Spend รวม: – · สะสม 10\.00/);
+assert.match(spendSection("2026-12-01", [fb]).join("\n"), /สะสม 1 ธ\.ค\.\*/, "1st of month: no 1–1 range");
+assert.deepEqual(spendSection("2026-12-06", []), [], "no accounts = message unchanged");
 
 console.log("OK — adscan: Reach (Facebook cost_per_result), persistent episodes, severity bands, culprit/best, effect, new campaigns judged at once, zero-result, unsupported templates, slack summary, hotel Frequency");

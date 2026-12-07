@@ -676,3 +676,79 @@ export function slackSummary(p: {
   lines.push("", L.footer.replaceAll("{link}", p.link ? `<${p.link}|ADSCAN>` : "หน้า ADSCAN"));
   return lines.join("\n");
 }
+
+/* ── Per-account spend summary appended to the daily Slack message ── */
+
+export type SpendAccount = { platform: "facebook" | "tiktok"; id: string; name: string; leadKeyword: string };
+/** One account's numbers: `day` = the data date, `mtd` = 1st of its month to the data date. null day = no rows synced for it. */
+export type SpendBlock = {
+  account: SpendAccount;
+  day: { campaigns: number; spend: number; leadSpend: number; leads: number } | null;
+  mtd: { spend: number; leadSpend: number; leads: number };
+};
+export const SPEND_ACCOUNTS_MAX = 20;
+
+/** Admin input → valid accounts only: known platform, numeric id (act_ dropped), name ≤ 60, keyword ≤ 40, no duplicates. */
+export function cleanSpendAccounts(input: unknown): SpendAccount[] {
+  if (!Array.isArray(input)) return [];
+  const out: SpendAccount[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const platform = r.platform === "tiktok" ? "tiktok" : r.platform === "facebook" ? "facebook" : null;
+    const id = String(r.id ?? "").trim().replace(/^act_/, "");
+    if (!platform || !/^\d{5,25}$/.test(id) || out.some((a) => a.platform === platform && a.id === id)) continue;
+    const name = String(r.name ?? "").trim().slice(0, 60) || id;
+    const leadKeyword = platform === "facebook" ? String(r.leadKeyword ?? "").trim().slice(0, 40) : "";
+    out.push({ platform, id, name, leadKeyword });
+    if (out.length === SPEND_ACCOUNTS_MAX) break;
+  }
+  return out;
+}
+
+/** Campaign name counts as a lead campaign: contains the keyword, case ignored. Empty keyword = no lead lines. */
+export const isLeadCampaign = (name: string, keyword: string) => !!keyword && name.toLowerCase().includes(keyword.toLowerCase());
+
+/** Slack lines for the accounts, after a divider; empty when none are set. */
+export function spendSection(day: string, blocks: SpendBlock[]): string[] {
+  if (!blocks.length) return [];
+  const d = new Date(day + "T00:00:00Z");
+  const fmt = (o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("th-TH", { ...o, timeZone: "UTC" });
+  const dayTh = fmt({ day: "numeric", month: "short" });
+  const mtdTh = d.getUTCDate() === 1 ? dayTh : `1–${dayTh}`;
+  const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const num = (n: number) => n.toLocaleString("en-US");
+  const out = ["", "______________________________________", `*สรุปยอดรายบัญชี วันที่ ${dayTh} · สะสม ${mtdTh}*`];
+  for (const b of blocks) {
+    const a = b.account;
+    out.push("", `*${a.name}* (${a.platform === "tiktok" ? "TikTok" : "Facebook"} · ID ${a.id})`);
+    if (!b.day) out.push(`• ยังไม่มีข้อมูลของวันที่ ${dayTh}`);
+    else out.push(`• แคมเปญที่รัน: ${num(b.day.campaigns)}`);
+    if (a.leadKeyword) {
+      out.push(`• Lead (แคมเปญ ${a.leadKeyword}): ${b.day ? num(b.day.leads) : "–"} · สะสม ${num(b.mtd.leads)}`);
+      out.push(`• Spend แคมเปญ ${a.leadKeyword}: ${b.day ? money(b.day.leadSpend) : "–"} · สะสม ${money(b.mtd.leadSpend)}`);
+    }
+    out.push(`• Spend รวม: ${b.day ? money(b.day.spend) : "–"} · สะสม ${money(b.mtd.spend)}`);
+  }
+  return out;
+}
+
+/** Sums daily rows (any level: ad / campaign) into a block. A campaign "runs" on `day` when it spent there. */
+export function spendBlock(account: SpendAccount, day: string, rows: { date: string; campaign: string; campaignId: string; spend: number; leads: number }[]): SpendBlock {
+  const mtd = { spend: 0, leadSpend: 0, leads: 0 };
+  const today = { campaigns: 0, spend: 0, leadSpend: 0, leads: 0 };
+  const running = new Set<string>();
+  let seen = false;
+  for (const r of rows) {
+    const lead = isLeadCampaign(r.campaign, account.leadKeyword);
+    mtd.spend += r.spend;
+    if (lead) { mtd.leadSpend += r.spend; mtd.leads += r.leads; }
+    if (r.date !== day) continue;
+    seen = true;
+    today.spend += r.spend;
+    if (lead) { today.leadSpend += r.spend; today.leads += r.leads; }
+    if (r.spend > 0) running.add(r.campaignId || r.campaign);
+  }
+  today.campaigns = running.size;
+  return { account, day: seen ? today : null, mtd };
+}

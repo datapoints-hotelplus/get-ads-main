@@ -4,23 +4,20 @@ import { useEffect, useRef, useState } from "react";
 import AppHeader from "@/app/components/AppHeader";
 import { useRouter } from "next/navigation";
 import DateInput from "@/app/components/DateInput";
+import { average, trafficLight, type LightRule } from "@/lib/portfolio";
 
-type Template = {
+type Template = LightRule & {
   id: string;
   name: string;
   metric: string;
-  direction: "higher_better" | "lower_better";
   target: number | null;
-  green_min: number | null;
-  yellow_min: number | null;
-  green_op: "<" | "<=" | ">" | ">=";
-  yellow_op: "<" | "<=" | ">" | ">=";
 };
 
 type Profile = { id: string; name: string };
 
 type AccountRow = {
   account_name: string;
+  spend: number;
   metrics: Record<string, number | null>;
 };
 
@@ -31,26 +28,6 @@ type PortfolioData = {
   presetIds: string[];
   allAccounts: AllAccount[];
 };
-
-function compare(value: number, op: string, threshold: number): boolean {
-  if (op === "<")  return value <  threshold;
-  if (op === "<=") return value <= threshold;
-  if (op === ">")  return value >  threshold;
-  if (op === ">=") return value >= threshold;
-  return false;
-}
-
-function getTrafficLight(
-  value: number | null,
-  tpl: Template,
-): "green" | "yellow" | "red" | "gray" {
-  if (value === null) return "gray";
-  const { green_min, yellow_min, green_op, yellow_op } = tpl;
-  if (green_min === null && yellow_min === null) return "gray";
-  if (green_min  !== null && compare(value, green_op  ?? ">=", green_min))  return "green";
-  if (yellow_min !== null && compare(value, yellow_op ?? ">=", yellow_min)) return "yellow";
-  return "red";
-}
 
 const BAR_COLOR: Record<string, string> = {
   green: "#22c55e",
@@ -102,10 +79,11 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
   const valOf = (r: AccountRow) => r.metrics[tpl.id] ?? 0;
 
 
-  const values = rows.map(valOf);
-  const avg = values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+  // Accounts without a value (no matching campaign / result) are left out, not counted as 0.
+  const avg = average(rows.map((r) => r.metrics[tpl.id]));
+  const lightOf = (r: AccountRow) => trafficLight(r.metrics[tpl.id], tpl, avg);
 
-  const lights = rows.map((r) => getTrafficLight(r.metrics[tpl.id], tpl));
+  const lights = rows.map(lightOf);
   const green  = lights.filter((l) => l === "green").length;
   const yellow = lights.filter((l) => l === "yellow").length;
   const red    = lights.filter((l) => l === "red").length;
@@ -170,6 +148,11 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
           </div>
         </div>
 
+        {tpl.threshold_mode === "average" && (
+          <p className="text-[11px] text-gray-500 mb-1.5">
+            ตัดสีเทียบค่าเฉลี่ย: {tpl.yellow_pct != null && <>🟡 แย่กว่าเฉลี่ย ≥ {tpl.yellow_pct}% </>}{tpl.red_pct != null && <>🔴 ≥ {tpl.red_pct}%</>}
+          </p>
+        )}
         {/* Traffic light counts */}
         <p className="text-xs text-gray-400 mb-1.5">ทั้งหมด {total} โรงแรม</p>
         <div className="flex gap-3 mb-2.5 flex-wrap justify-around">
@@ -238,7 +221,7 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
           {sorted.map((r) => {
             const val   = valOf(r);
             const pct   = (val / maxVal) * 100;
-            const light = getTrafficLight(r.metrics[tpl.id], tpl);
+            const light = lightOf(r);
 
             return (
               <div key={r.account_name} className="flex items-center gap-1.5">
@@ -546,6 +529,10 @@ export default function PortfolioPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profileKey]);
 
+  // Accounts that spent nothing in the range: listed apart, kept out of averages and colours.
+  const active = (data?.rows ?? []).filter((r) => r.spend > 0);
+  const idle = (data?.rows ?? []).filter((r) => !(r.spend > 0));
+
   function handleSearch() {
     if (selectedProfiles.size === 0) return;
     setLoading(true);
@@ -626,14 +613,22 @@ export default function PortfolioPage() {
           <p className="text-gray-400 text-sm">ยังไม่มี KPI templates — ไปสร้างที่ <button onClick={() => router.push("/admin/portfolio")} className="text-secondary underline">Admin → Portfolio</button></p>
         )}
 
-        {data && data.rows.length === 0 && data.templates.length > 0 && (
+        {idle.length > 0 && (
+          <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <p className="font-semibold">ไม่ได้รัน Ads ในช่วงวันที่นี้ {idle.length} account (Spend = 0)</p>
+            <p className="mt-1 text-amber-800">{idle.map((r) => r.account_name).join(", ")}</p>
+            <p className="mt-1 text-xs text-amber-700">ไม่นำมาคิดค่าเฉลี่ยและไม่ตัดสีในการ์ดด้านล่าง</p>
+          </div>
+        )}
+
+        {data && active.length === 0 && data.templates.length > 0 && (
           <p className="text-gray-400 text-sm">ไม่มีข้อมูลในช่วงวันที่นี้</p>
         )}
 
-        {data && data.templates.length > 0 && data.rows.length > 0 && (
+        {data && data.templates.length > 0 && active.length > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {data.templates.map((tpl, i) => (
-              <KpiCard key={tpl.id} tpl={tpl} rows={data.rows} index={i} />
+              <KpiCard key={tpl.id} tpl={tpl} rows={active} index={i} />
             ))}
           </div>
         )}
