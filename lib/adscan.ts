@@ -683,7 +683,7 @@ export type SpendAccount = { platform: "facebook" | "tiktok"; id: string; name: 
 /** One account's numbers: `day` = the data date, `mtd` = 1st of its month to the data date. null day = no rows synced for it. */
 export type SpendBlock = {
   account: SpendAccount;
-  day: { campaigns: number; spend: number; leadSpend: number; leads: number } | null;
+  day: { campaigns: number; spend: number; leadSpend: number; leads: number; leadCampaigns: { name: string; leads: number; spend: number }[] } | null;
   mtd: { spend: number; leadSpend: number; leads: number };
 };
 export const SPEND_ACCOUNTS_MAX = 20;
@@ -726,6 +726,7 @@ export function spendSection(day: string, blocks: SpendBlock[]): string[] {
     else out.push(`• แคมเปญที่รัน: ${num(b.day.campaigns)}`);
     if (a.leadKeyword) {
       out.push(`• Lead (แคมเปญ ${a.leadKeyword}): ${b.day ? num(b.day.leads) : "–"} · สะสม ${num(b.mtd.leads)}`);
+      for (const c of b.day?.leadCampaigns ?? []) out.push(`   – ${c.name}: ${num(c.leads)} lead · Spend ${money(c.spend)}`);
       out.push(`• Spend แคมเปญ ${a.leadKeyword}: ${b.day ? money(b.day.leadSpend) : "–"} · สะสม ${money(b.mtd.leadSpend)}`);
     }
     out.push(`• Spend รวม: ${b.day ? money(b.day.spend) : "–"} · สะสม ${money(b.mtd.spend)}`);
@@ -736,7 +737,8 @@ export function spendSection(day: string, blocks: SpendBlock[]): string[] {
 /** Sums daily rows (any level: ad / campaign) into a block. A campaign "runs" on `day` when it spent there. */
 export function spendBlock(account: SpendAccount, day: string, rows: { date: string; campaign: string; campaignId: string; spend: number; leads: number }[]): SpendBlock {
   const mtd = { spend: 0, leadSpend: 0, leads: 0 };
-  const today = { campaigns: 0, spend: 0, leadSpend: 0, leads: 0 };
+  const today = { campaigns: 0, spend: 0, leadSpend: 0, leads: 0, leadCampaigns: [] as { name: string; leads: number; spend: number }[] };
+  const leadCamps = new Map<string, { name: string; leads: number; spend: number }>();
   const running = new Set<string>();
   let seen = false;
   for (const r of rows) {
@@ -746,9 +748,18 @@ export function spendBlock(account: SpendAccount, day: string, rows: { date: str
     if (r.date !== day) continue;
     seen = true;
     today.spend += r.spend;
-    if (lead) { today.leadSpend += r.spend; today.leads += r.leads; }
+    if (lead) {
+      today.leadSpend += r.spend;
+      today.leads += r.leads;
+      const c = leadCamps.get(r.campaignId || r.campaign) ?? { name: r.campaign, leads: 0, spend: 0 };
+      c.leads += r.leads;
+      c.spend += r.spend;
+      leadCamps.set(r.campaignId || r.campaign, c);
+    }
     if (r.spend > 0) running.add(r.campaignId || r.campaign);
   }
   today.campaigns = running.size;
+  // LEAD campaigns that spent or brought a lead on the data date, biggest spend first.
+  today.leadCampaigns = [...leadCamps.values()].filter((c) => c.spend > 0 || c.leads > 0).sort((x, y) => y.spend - x.spend);
   return { account, day: seen ? today : null, mtd };
 }

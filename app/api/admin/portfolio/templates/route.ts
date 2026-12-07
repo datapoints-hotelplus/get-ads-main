@@ -48,7 +48,7 @@ export async function PUT(req: Request) {
 export async function POST(req: Request) {
   if (!(await checkAdmin())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const body = await req.json().catch(() => ({}));
-  const { name, metric, direction, target, green_min, yellow_min, green_op, yellow_op, campaign_filter, threshold_mode, yellow_pct, red_pct } = body;
+  const { name, metric, direction, target, green_min, yellow_min, green_op, yellow_op, campaign_filter, yellow_pct, red_pct } = body;
   if (!name || !metric) return NextResponse.json({ error: "name and metric required" }, { status: 400 });
   const supabase = getSupabase();
   // append to the end of the manual order
@@ -60,9 +60,7 @@ export async function POST(req: Request) {
     .maybeSingle();
   const { data, error } = await supabase
     .from("ads_portfolio_templates")
-    .insert({ name, metric, direction: direction ?? "higher_better", target, green_min, yellow_min, green_op: green_op ?? ">=", yellow_op: yellow_op ?? ">=", campaign_filter: campaign_filter ?? null, sort_order: (last?.sort_order ?? 0) + 1,
-      // only sent when used, so creating a fixed-rule template still works before migration 048
-      ...(threshold_mode === "average" ? { threshold_mode, yellow_pct: yellow_pct ?? null, red_pct: red_pct ?? null } : {}) })
+    .insert({ name, metric, direction: direction ?? "higher_better", target, green_min, yellow_min, green_op: green_op ?? ">=", yellow_op: yellow_op ?? ">=", campaign_filter: campaign_filter ?? null, sort_order: (last?.sort_order ?? 0) + 1, yellow_pct: yellow_pct ?? null, red_pct: red_pct ?? null })
     .select()
     .single();
   if (error) return NextResponse.json({ error: migrationHint(error.message) }, { status: 500 });

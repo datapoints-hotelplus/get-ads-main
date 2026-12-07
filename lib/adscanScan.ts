@@ -264,6 +264,18 @@ export async function sendDailySummary(): Promise<"sent" | "already" | "off" | "
   }
 }
 
+/**
+ * Admin "send now" button: posts the newest scanned date's summary again, whether or not
+ * the daily one went out. Leaves the daily claim alone, so n8n's run is unaffected.
+ */
+export async function sendLatestSummaryNow(): Promise<string> {
+  const { data: last } = await getSupabase().from("adscan_scans").select("data_date").order("data_date", { ascending: false }).limit(1).maybeSingle();
+  const day = last?.data_date as string | undefined;
+  if (!day) throw new Error("ยังไม่เคยสแกน จึงยังไม่มีสรุปให้ส่ง");
+  await sendSummary(day);
+  return day;
+}
+
 /** Build and post the summary for one scanned data date. */
 async function sendSummary(day: string): Promise<void> {
   const result = await notifySlack(await buildSummary(day));

@@ -367,6 +367,32 @@ export default function AdscanSkillAdmin() {
             />
             เปิดการแจ้งเตือน Slack {!slack?.hasUrl && <span className="text-xs text-gray-400">(บันทึก URL ก่อน)</span>}
           </label>
+          <div className="flex flex-wrap gap-2">
+            {([
+              ["test", "ส่งข้อความทดสอบ", "กำลังส่ง…"],
+              ["summary", "ส่งสรุปล่าสุดตอนนี้", "กำลังส่งสรุป…"],
+            ] as const).map(([action, label, sending]) => (
+              <button
+                key={action}
+                disabled={!!busy || !slack?.hasUrl}
+                onClick={async () => {
+                  if (action === "summary" && !confirm("ส่งสรุปของวันข้อมูลล่าสุดเข้า Slack ตอนนี้? (ส่งได้แม้วันนี้ส่งไปแล้ว)")) return;
+                  setBusy(`slack-${action}`);
+                  setSlackMsg("");
+                  try {
+                    const j = await slackCall({ action });
+                    setSlackMsg(action === "test" ? "ส่งข้อความทดสอบแล้ว ลองดูใน channel" : `ส่งสรุปของวันข้อมูล ${j.day} แล้ว`);
+                  } catch (e) {
+                    setSlackMsg(`ส่งไม่สำเร็จ: ${(e as Error).message}`);
+                  }
+                  setBusy("");
+                }}
+                className="px-4 min-h-11 rounded-lg border border-secondary text-secondary font-semibold disabled:opacity-40"
+              >
+                {busy === `slack-${action}` ? sending : label}
+              </button>
+            ))}
+          </div>
 
           <div className="border-t border-gray-100 pt-3 space-y-3">
             <div className="flex items-start justify-between gap-3">
@@ -521,7 +547,7 @@ export default function AdscanSkillAdmin() {
               options={accountOptions.filter((o) => !spendForm.some((a) => a.platform === o.platform && a.id === o.id))
                 .map((o) => ({ value: `${o.platform}:${o.id}`, label: `${o.platform === "tiktok" ? "TikTok" : "Facebook"} · ${o.name}`, o }))}
               value={null}
-              onChange={(x) => x && setSpendForm([...spendForm, { ...x.o, leadKeyword: "" }])}
+              onChange={(x) => x && setSpendForm([...spendForm, { ...x.o, leadKeyword: x.o.platform === "facebook" ? "LEAD" : "" }])}
               placeholder="+ เพิ่มบัญชี (พิมพ์ค้นหาชื่อ)…"
               noOptionsMessage={() => "ไม่พบบัญชี"}
             />

@@ -3,25 +3,22 @@
 import { useState, useEffect } from "react";
 import AppHeader from "@/app/components/AppHeader";
 import { useRouter } from "next/navigation";
+import { DEFAULT_RED_PCT, DEFAULT_YELLOW_PCT, pcts } from "@/lib/portfolio";
 
 type Template = {
   id: string;
   name: string;
   metric: string;
   direction: "higher_better" | "lower_better";
-  target: number | null;
-  green_min: number | null;
-  yellow_min: number | null;
-  green_op: "<" | "<=" | ">" | ">=";
-  yellow_op: "<" | "<=" | ">" | ">=";
   campaign_filter: string | null;
-  threshold_mode?: "fixed" | "average"; // missing until migration 048 runs
-  yellow_pct?: number | null;
+  yellow_pct?: number | null; // unset → DEFAULT_YELLOW_PCT / DEFAULT_RED_PCT
   red_pct?: number | null;
 };
 
-const pctLabel = (t: Template) =>
-  [t.yellow_pct != null && `🟡 ≥ ${t.yellow_pct}%`, t.red_pct != null && `🔴 ≥ ${t.red_pct}%`].filter(Boolean).join(" ") || "ยังไม่ตั้ง %";
+const pctLabel = (t: Template) => {
+  const { yellow, red } = pcts(t);
+  return `🟡 ≥ ${yellow}% · 🔴 ≥ ${red}%`;
+};
 
 type Profile = {
   id: string;
@@ -89,13 +86,7 @@ export default function AdminPortfolioPage() {
     name: "",
     metric: "roas",
     direction: "higher_better",
-    target: "",
-    green_min: "",
-    yellow_min: "",
-    green_op: ">=",
-    yellow_op: ">=",
     campaign_filter: "",
-    threshold_mode: "fixed",
     yellow_pct: "",
     red_pct: "",
   });
@@ -160,13 +151,7 @@ export default function AdminPortfolioPage() {
         name: newTpl.name,
         metric: newTpl.metric,
         direction: newTpl.direction,
-        target: newTpl.target ? Number(newTpl.target) : null,
-        green_min: newTpl.green_min ? Number(newTpl.green_min) : null,
-        yellow_min: newTpl.yellow_min ? Number(newTpl.yellow_min) : null,
-        green_op: newTpl.green_op,
-        yellow_op: newTpl.yellow_op,
         campaign_filter: newTpl.campaign_filter || null,
-        threshold_mode: newTpl.threshold_mode,
         yellow_pct: newTpl.yellow_pct ? Number(newTpl.yellow_pct) : null,
         red_pct: newTpl.red_pct ? Number(newTpl.red_pct) : null,
       }),
@@ -178,13 +163,7 @@ export default function AdminPortfolioPage() {
         name: "",
         metric: "roas",
         direction: "higher_better",
-        target: "",
-        green_min: "",
-        yellow_min: "",
-        green_op: ">=",
-        yellow_op: ">=",
         campaign_filter: "",
-        threshold_mode: "fixed",
         yellow_pct: "",
         red_pct: "",
       });
@@ -397,105 +376,14 @@ export default function AdminPortfolioPage() {
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">
-                    Target
+                    แย่กว่าค่าเฉลี่ยกี่ % ถึงเป็น 🟡 / 🔴
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={newTpl.target}
-                    onChange={(e) =>
-                      setNewTpl((p) => ({ ...p, target: e.target.value }))
-                    }
-                    placeholder="เป้าหมาย"
-                    className="input w-full"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">
-                    วิธีตัดสี
-                  </label>
-                  <select
-                    value={newTpl.threshold_mode}
-                    onChange={(e) => setNewTpl((p) => ({ ...p, threshold_mode: e.target.value }))}
-                    className="input w-full"
-                  >
-                    <option value="fixed">ค่าคงที่ (Green / Yellow)</option>
-                    <option value="average">เทียบค่าเฉลี่ยของทุก account ที่แสดง (%)</option>
-                  </select>
-                </div>
-                {newTpl.threshold_mode === "average" ? (
-                  <div>
-                    <label className="block text-xs text-gray-500 mb-1">
-                      แย่กว่าค่าเฉลี่ยกี่ % ถึงเป็น 🟡 / 🔴
-                    </label>
-                    <div className="flex gap-1 items-center">
-                      <input type="number" min="0" step="any" value={newTpl.yellow_pct} onChange={(e) => setNewTpl((p) => ({ ...p, yellow_pct: e.target.value }))} placeholder="🟡 เช่น 20" aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input flex-1 min-w-0" />
-                      <input type="number" min="0" step="any" value={newTpl.red_pct} onChange={(e) => setNewTpl((p) => ({ ...p, red_pct: e.target.value }))} placeholder="🔴 เช่น 40" aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input flex-1 min-w-0" />
-                      <span className="text-xs text-gray-400">%</span>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">
-                    🟢 Green
-                  </label>
-                  <div className="flex gap-1">
-                    <select
-                      value={newTpl.green_op}
-                      onChange={(e) =>
-                        setNewTpl((p) => ({ ...p, green_op: e.target.value }))
-                      }
-                      className="input w-5  flex-1"
-                    >
-                      <option value=">=">&gt;=</option>
-                      <option value=">">&gt;</option>
-                      <option value="<=">&lt;=</option>
-                      <option value="<">&lt;</option>
-                    </select>
-                    <input
-                      type="number"
-                      step="any"
-                      value={newTpl.green_min}
-                      onChange={(e) =>
-                        setNewTpl((p) => ({ ...p, green_min: e.target.value }))
-                      }
-                      placeholder="เช่น 3"
-                      className="input  flex-3"
-                    />
+                  <div className="flex gap-1 items-center">
+                    <input type="number" min="0" step="any" value={newTpl.yellow_pct} onChange={(e) => setNewTpl((p) => ({ ...p, yellow_pct: e.target.value }))} placeholder={`🟡 ${DEFAULT_YELLOW_PCT}`} aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input flex-1 min-w-0" />
+                    <input type="number" min="0" step="any" value={newTpl.red_pct} onChange={(e) => setNewTpl((p) => ({ ...p, red_pct: e.target.value }))} placeholder={`🔴 ${DEFAULT_RED_PCT}`} aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input flex-1 min-w-0" />
+                    <span className="text-xs text-gray-400">%</span>
                   </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">
-                    🟡 Yellow
-                  </label>
-                  <div className="flex gap-1 ">
-                    <select
-                      value={newTpl.yellow_op}
-                      onChange={(e) =>
-                        setNewTpl((p) => ({ ...p, yellow_op: e.target.value }))
-                      }
-                      className="input flex-1"
-                    >
-                      <option value=">=">&gt;=</option>
-                      <option value=">">&gt;</option>
-                      <option value="<=">&lt;=</option>
-                      <option value="<">&lt;</option>
-                    </select>
-                    <input
-                      type="number"
-                      step="any"
-                      value={newTpl.yellow_min}
-                      onChange={(e) =>
-                        setNewTpl((p) => ({ ...p, yellow_min: e.target.value }))
-                      }
-                      placeholder="เช่น 2"
-                      className="input flex-3"
-                    />
-                  </div>
-                </div>
-                  </>
-                )}
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">
                     Campaign Filter (prefix)
@@ -539,17 +427,14 @@ export default function AdminPortfolioPage() {
                   ยังไม่มี template
                 </p>
               ) : (
-                <div className="overflow-x-auto"><table className="w-full min-w-[1200px] text-sm">
+                <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm">
                   <thead className="bg-gray-50 text-gray-600 text-left">
                     <tr>
                       <th className="w-8 px-2 py-3" aria-label="ลากเพื่อเรียงลำดับ"></th>
                       <th className="px-4 py-3 font-medium">ชื่อ</th>
                       <th className="px-4 py-3 font-medium">Metric</th>
                       <th className="px-4 py-3 font-medium">Direction</th>
-                      <th className="px-4 py-3 font-medium">Target</th>
-                      <th className="px-4 py-3 font-medium">🟢 Green</th>
-                      <th className="px-4 py-3 font-medium">🟡 Yellow</th>
-                      <th className="px-4 py-3 font-medium">วิธีตัดสี</th>
+                      <th className="px-4 py-3 font-medium">🟡 / 🔴 แย่กว่าค่าเฉลี่ย</th>
                       <th className="px-4 py-3 font-medium">Campaign Filter</th>
                       <th className="px-4 py-3 font-medium text-right">Actions</th>
                     </tr>
@@ -623,126 +508,11 @@ export default function AdminPortfolioPage() {
                               </select>
                             </td>
                             <td className="px-4 py-2">
-                              <input
-                                type="number"
-                                step="any"
-                                value={numField(editTpl.target)}
-                                onChange={(e) =>
-                                  setEditTpl(
-                                    (p) =>
-                                      p && {
-                                        ...p,
-                                        target: e.target.value
-                                          ? Number(e.target.value)
-                                          : null,
-                                      },
-                                  )
-                                }
-                                className="input w-full min-w-[8rem]"
-                              />
-                            </td>
-                            <td className="px-4 py-2">
-                              <div className="flex gap-1">
-                                <select
-                                  value={editTpl.green_op}
-                                  onChange={(e) =>
-                                    setEditTpl(
-                                      (p) =>
-                                        p && {
-                                          ...p,
-                                          green_op: e.target.value as
-                                            | "<"
-                                            | "<="
-                                            | ">"
-                                            | ">=",
-                                        },
-                                    )
-                                  }
-                                  className="input flex-3 min-w-[7rem]"
-                                >
-                                  <option value=">=">&gt;=</option>
-                                  <option value=">">&gt;</option>
-                                  <option value="<=">&lt;=</option>
-                                  <option value="<">&lt;</option>
-                                </select>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  value={numField(editTpl.green_min)}
-                                  onChange={(e) =>
-                                    setEditTpl(
-                                      (p) =>
-                                        p && {
-                                          ...p,
-                                          green_min: e.target.value
-                                            ? Number(e.target.value)
-                                            : null,
-                                        },
-                                    )
-                                  }
-                                  className="input flex-6 min-w-[6rem]"
-                                />
+                              <div className="flex gap-1 items-center">
+                                <input type="number" min="0" step="any" value={numField(editTpl.yellow_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, yellow_pct: e.target.value ? Number(e.target.value) : null })} placeholder={`🟡 ${DEFAULT_YELLOW_PCT}`} aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
+                                <input type="number" min="0" step="any" value={numField(editTpl.red_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, red_pct: e.target.value ? Number(e.target.value) : null })} placeholder={`🔴 ${DEFAULT_RED_PCT}`} aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
+                                <span className="text-xs text-gray-400">%</span>
                               </div>
-                            </td>
-                            <td className="px-4 py-2">
-                              <div className="flex gap-1">
-                                <select
-                                  value={editTpl.yellow_op}
-                                  onChange={(e) =>
-                                    setEditTpl(
-                                      (p) =>
-                                        p && {
-                                          ...p,
-                                          yellow_op: e.target.value as
-                                            | "<"
-                                            | "<="
-                                            | ">"
-                                            | ">=",
-                                        },
-                                    )
-                                  }
-                                  className="input flex-3 min-w-[7rem]"
-                                >
-                                  <option value=">=">&gt;=</option>
-                                  <option value=">">&gt;</option>
-                                  <option value="<=">&lt;=</option>
-                                  <option value="<">&lt;</option>
-                                </select>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  value={numField(editTpl.yellow_min)}
-                                  onChange={(e) =>
-                                    setEditTpl(
-                                      (p) =>
-                                        p && {
-                                          ...p,
-                                          yellow_min: e.target.value
-                                            ? Number(e.target.value)
-                                            : null,
-                                        },
-                                    )
-                                  }
-                                  className="input flex-6 min-w-[6rem]"
-                                />
-                              </div>
-                            </td>
-                            <td className="px-4 py-2">
-                              <select
-                                value={editTpl.threshold_mode ?? "fixed"}
-                                onChange={(e) => setEditTpl((p) => p && { ...p, threshold_mode: e.target.value as "fixed" | "average" })}
-                                aria-label="วิธีตัดสี"
-                                className="input w-full min-w-[9rem]"
-                              >
-                                <option value="fixed">ค่าคงที่</option>
-                                <option value="average">เทียบค่าเฉลี่ย</option>
-                              </select>
-                              {editTpl.threshold_mode === "average" && (
-                                <div className="flex gap-1 mt-1 items-center">
-                                  <input type="number" min="0" step="any" value={numField(editTpl.yellow_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, yellow_pct: e.target.value ? Number(e.target.value) : null })} placeholder="🟡 %" aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
-                                  <input type="number" min="0" step="any" value={numField(editTpl.red_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, red_pct: e.target.value ? Number(e.target.value) : null })} placeholder="🔴 %" aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
-                                </div>
-                              )}
                             </td>
                             <td className="px-4 py-2">
                               <input
@@ -789,21 +559,8 @@ export default function AdminPortfolioPage() {
                                 ? "สูง = ดี"
                                 : "ต่ำ = ดี"}
                             </td>
-                            <td className="px-4 py-3 text-gray-500">
-                              {t.target ?? "—"}
-                            </td>
-                            <td className="px-4 py-3 text-gray-500">
-                              {t.green_min !== null
-                                ? `${t.green_op} ${t.green_min}`
-                                : "—"}
-                            </td>
-                            <td className="px-4 py-3 text-gray-500">
-                              {t.yellow_min !== null
-                                ? `${t.yellow_op} ${t.yellow_min}`
-                                : "—"}
-                            </td>
                             <td className="px-4 py-3 text-gray-500 text-xs">
-                              {t.threshold_mode === "average" ? <>เทียบค่าเฉลี่ย<br />{pctLabel(t)}</> : "ค่าคงที่"}
+                              {pctLabel(t)}
                             </td>
                             <td className="px-4 py-3 text-gray-500 font-mono text-xs">
                               {t.campaign_filter ?? "—"}

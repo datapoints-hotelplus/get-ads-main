@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { WEBHOOK_PREFIX, getSlackLabels, getSlackSettings, getSpendAccounts, saveSlackLabels, saveSlackSettings, saveSpendAccounts } from "@/lib/adscanSlack";
+import { WEBHOOK_PREFIX, getSlackLabels, getSlackSettings, getSpendAccounts, postToSlack, saveSlackLabels, saveSlackSettings, saveSpendAccounts } from "@/lib/adscanSlack";
 import { SLACK_LABELS_DEFAULT, cleanSpendAccounts, slackLabelsFromForm, slackTemplateFromLabels } from "@/lib/adscan";
 import { getSupabase } from "@/lib/supabase";
-import { previewSummary } from "@/lib/adscanScan";
+import { previewSummary, sendLatestSummaryNow } from "@/lib/adscanScan";
 import { logAccess } from "@/lib/accessLog";
 
 export const dynamic = "force-dynamic";
@@ -43,12 +43,24 @@ export async function GET() {
  *   { url?: string, enabled?: boolean }  → save
  *   { labels: { template, fresh, … } }   → save the message ({} = back to defaults); `template` is the whole message as text
  *   { previewLabels: {...}, spendAccounts? } → the message built from live data with that wording (and those accounts); sends and saves nothing
+ *   { action: "test" }                   → post a short test message to the saved webhook
+ *   { action: "summary" }                → post the newest scanned date's summary now (even if already sent today)
  *   { spendAccounts: [...] }             → save the accounts summed at the end of the message ([] = none)
  * Every save is written to ads_user_access_logs (who, IP, when) — shown on /admin/logs.
  */
 export async function POST(req: NextRequest) {
-  const b = (await req.json().catch(() => ({}))) as { url?: string; enabled?: boolean; labels?: unknown; previewLabels?: unknown; spendAccounts?: unknown };
+  const b = (await req.json().catch(() => ({}))) as { url?: string; enabled?: boolean; labels?: unknown; previewLabels?: unknown; spendAccounts?: unknown; action?: string };
   try {
+    if (b.action === "test" || b.action === "summary") {
+      await logAccess(req, b.action === "test" ? "adscan_slack_test" : "adscan_slack_summary");
+      const s = await getSlackSettings();
+      if (!s.url) return NextResponse.json({ error: "ยังไม่ได้บันทึก Webhook URL" }, { status: 400 });
+      if (b.action === "test") {
+        await postToSlack(s.url, "ทดสอบการแจ้งเตือนจาก ADSCAN ถ้าเห็นข้อความนี้ แปลว่าเชื่อมต่อกับ channel นี้เรียบร้อยแล้ว");
+        return NextResponse.json({ ok: true });
+      }
+      return NextResponse.json({ ok: true, day: await sendLatestSummaryNow() });
+    }
     if (b.spendAccounts !== undefined && b.previewLabels === undefined) {
       await logAccess(req, "adscan_slack_spend_save");
       await saveSpendAccounts(cleanSpendAccounts(b.spendAccounts));
