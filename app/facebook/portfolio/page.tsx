@@ -10,6 +10,7 @@ type Template = LightRule & {
   id: string;
   name: string;
   metric: string;
+  target: number | null; // a reference line only — colours come from the % vs average
 };
 
 type Profile = { id: string; name: string };
@@ -92,8 +93,9 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
     sortDir === "asc" ? valOf(a) - valOf(b) : valOf(b) - valOf(a),
   );
 
-  const maxVal = Math.max(...sorted.map(valOf), avg ?? 0) * 1.2 || 1;
+  const maxVal = Math.max(...sorted.map(valOf), avg ?? 0, tpl.target ?? 0) * 1.2 || 1;
   const avgPct = avg != null ? (avg / maxVal) * 100 : null;
+  const targetPct = tpl.target !== null ? (tpl.target / maxVal) * 100 : null;
   const { yellow: yellowPct, red: redPct } = pcts(tpl);
 
   // x-axis ticks — 5 nice steps
@@ -126,19 +128,28 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
           </div>
         </div>
 
-        {/* Average / colour rule — 2 equal boxes */}
-        <div className="grid grid-cols-2 gap-2 mb-2.5">
+        {/* Average / Target — 2 equal boxes */}
+        <div className="grid grid-cols-2 gap-2 mb-1.5">
           <div className="bg-gray-50 rounded-xl p-2.5">
             <p className="text-[10px] text-gray-400 font-medium mb-0.5">Average</p>
             <p className="text-sm font-bold text-gray-900 leading-tight truncate">{fmt(avg, tpl.metric)}</p>
             {unit && <p className="text-[10px] text-gray-400">{unit}</p>}
           </div>
-          <div className="bg-gray-50 rounded-xl p-2.5">
-            <p className="text-[10px] text-gray-400 font-medium mb-0.5">แย่กว่าค่าเฉลี่ย</p>
-            <p className="text-xs font-semibold text-gray-800 leading-tight">🟡 ≥ {yellowPct}%</p>
-            <p className="text-xs font-semibold text-gray-800 leading-tight">🔴 ≥ {redPct}%</p>
+          <div className={tpl.target !== null ? "bg-blue-50 rounded-xl p-2.5" : "bg-gray-50 rounded-xl p-2.5"}>
+            <p className="text-[10px] font-medium mb-0.5 text-blue-500">Target</p>
+            {tpl.target !== null ? (
+              <>
+                <p className="text-sm font-bold text-blue-700 leading-tight truncate">
+                  {tpl.direction === "lower_better" ? "≤ " : "≥ "}{fmt(tpl.target, tpl.metric)}
+                </p>
+                {unit && <p className="text-[10px] text-blue-400">{unit}</p>}
+              </>
+            ) : (
+              <p className="text-sm font-bold text-gray-300 leading-tight">—</p>
+            )}
           </div>
         </div>
+        <p className="text-[11px] text-gray-500 mb-2.5">สีเทียบค่าเฉลี่ย: 🟡 แย่กว่า ≥ {yellowPct}% · 🔴 ≥ {redPct}%</p>
 
         {/* Traffic light counts */}
         <p className="text-xs text-gray-400 mb-1.5">ทั้งหมด {total} โรงแรม</p>
@@ -223,6 +234,13 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
                     className="absolute inset-y-0 left-0 rounded transition-all"
                     style={{ width: `${pct}%`, backgroundColor: BAR_COLOR[light] ?? palette.bar }}
                   />
+                  {/* target line */}
+                  {targetPct !== null && (
+                    <div
+                      className="absolute -inset-y-0.5 border-l-2 border-dashed border-blue-400 z-10"
+                      style={{ left: `${targetPct}%` }}
+                    />
+                  )}
                   {/* average line */}
                   {avgPct !== null && (
                     <div
@@ -269,6 +287,12 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
           <p className="text-xs text-gray-500 mt-3 flex items-center gap-1.5">
             <span className="inline-block w-8 border-t-2 border-dashed border-gray-500" />
             ค่าเฉลี่ย ({fmt(avg, tpl.metric)} {unit})
+          </p>
+        )}
+        {tpl.target !== null && (
+          <p className="text-xs text-blue-400 mt-1 flex items-center gap-1.5">
+            <span className="inline-block w-8 border-t-2 border-dashed border-blue-400" />
+            Target ({tpl.direction === "lower_better" ? "≤ " : "≥ "}{fmt(tpl.target, tpl.metric)} {unit})
           </p>
         )}
       </div>
