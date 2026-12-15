@@ -273,9 +273,9 @@ assert.deepEqual(fb.mtd, { spend: 250, leadSpend: 200, leads: 6 });
 const tt = spendBlock(acc[1], "2026-12-06", [sr("2026-12-05", "x", 10)]);
 assert.equal(tt.day, null, "no rows on the data date = not synced yet");
 const txt = spendSection("2026-12-06", [fb, tt]).join("\n");
-assert.match(txt, /\*H\+ Marcom\* \(Facebook · ID 1378870469122933\)\n• แคมเปญที่รัน: 2\n• Lead \(แคมเปญ LEAD\): 4 · สะสม 6\n   – LEAD \| A: 3 lead · Spend 100\.00\n   – lead old: 1 lead · Spend 0\.00\n• Spend แคมเปญ LEAD: 100\.00 · สะสม 200\.00\n• Spend รวม: 150\.00 · สะสม 250\.00/);
+assert.match(txt, /:large_blue_circle: \*H\+ Marcom\* \(Facebook · ID 1378870469122933\)\n:rocket: แคมเปญที่รัน: 2\n:dart: Lead \(แคมเปญ LEAD\): 4 · สะสม 6\n      ▸ LEAD \| A: 3 lead · Spend 100\.00\n      ▸ lead old: 1 lead · Spend 0\.00\n:moneybag: Spend แคมเปญ LEAD: 100\.00 · สะสม 200\.00\n:money_with_wings: Spend รวม: 150\.00 · สะสม 250\.00/);
 assert.match(txt, /สะสม 1–6 ธ\.ค\./);
-assert.match(txt, /\*B2B TikTok\* \(TikTok · ID 7208846464850608129\)\n• ยังไม่มีข้อมูลของวันที่ 6 ธ\.ค\.\n• Spend รวม: – · สะสม 10\.00/);
+assert.match(txt, /:musical_note: \*B2B TikTok\* \(TikTok · ID 7208846464850608129\)\n:warning: ยังไม่มีข้อมูลของวันที่ 6 ธ\.ค\.\n:money_with_wings: Spend รวม: – · สะสม 10\.00/);
 assert.match(spendSection("2026-12-01", [fb]).join("\n"), /สะสม 1 ธ\.ค\.\*/, "1st of month: no 1–1 range");
 assert.deepEqual(spendSection("2026-12-06", []), [], "no accounts = message unchanged");
 

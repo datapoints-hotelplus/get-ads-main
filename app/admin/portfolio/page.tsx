@@ -11,7 +11,6 @@ type Template = {
   metric: string;
   direction: "higher_better" | "lower_better";
   campaign_filter: string | null;
-  target: number | null; // reference line on the portfolio chart; colours use the %
   yellow_pct?: number | null; // unset → DEFAULT_YELLOW_PCT / DEFAULT_RED_PCT
   red_pct?: number | null;
 };
@@ -87,7 +86,6 @@ export default function AdminPortfolioPage() {
     name: "",
     metric: "roas",
     direction: "higher_better",
-    target: "",
     campaign_filter: "",
     yellow_pct: "",
     red_pct: "",
@@ -153,7 +151,6 @@ export default function AdminPortfolioPage() {
         name: newTpl.name,
         metric: newTpl.metric,
         direction: newTpl.direction,
-        target: newTpl.target ? Number(newTpl.target) : null,
         campaign_filter: newTpl.campaign_filter || null,
         yellow_pct: newTpl.yellow_pct ? Number(newTpl.yellow_pct) : null,
         red_pct: newTpl.red_pct ? Number(newTpl.red_pct) : null,
@@ -166,7 +163,6 @@ export default function AdminPortfolioPage() {
         name: "",
         metric: "roas",
         direction: "higher_better",
-        target: "",
         campaign_filter: "",
         yellow_pct: "",
         red_pct: "",
@@ -380,19 +376,6 @@ export default function AdminPortfolioPage() {
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">
-                    Target <span className="text-gray-400">(เส้นอ้างอิงในกราฟ ไม่มีผลกับสี)</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={newTpl.target}
-                    onChange={(e) => setNewTpl((p) => ({ ...p, target: e.target.value }))}
-                    placeholder="เว้นว่างได้"
-                    className="input w-full"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1">
                     แย่กว่าค่าเฉลี่ยกี่ % ถึงเป็น 🟡 / 🔴
                   </label>
                   <div className="flex gap-1 items-center">
@@ -444,14 +427,13 @@ export default function AdminPortfolioPage() {
                   ยังไม่มี template
                 </p>
               ) : (
-                <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-sm">
+                <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-sm">
                   <thead className="bg-gray-50 text-gray-600 text-left">
                     <tr>
                       <th className="w-8 px-2 py-3" aria-label="ลากเพื่อเรียงลำดับ"></th>
                       <th className="px-4 py-3 font-medium">ชื่อ</th>
                       <th className="px-4 py-3 font-medium">Metric</th>
                       <th className="px-4 py-3 font-medium">Direction</th>
-                      <th className="px-4 py-3 font-medium">Target</th>
                       <th className="px-4 py-3 font-medium">🟡 / 🔴 แย่กว่าค่าเฉลี่ย</th>
                       <th className="px-4 py-3 font-medium">Campaign Filter</th>
                       <th className="px-4 py-3 font-medium text-right">Actions</th>
@@ -526,19 +508,9 @@ export default function AdminPortfolioPage() {
                               </select>
                             </td>
                             <td className="px-4 py-2">
-                              <input
-                                type="number"
-                                step="any"
-                                value={numField(editTpl.target)}
-                                onChange={(e) => setEditTpl((p) => p && { ...p, target: e.target.value ? Number(e.target.value) : null })}
-                                aria-label="Target"
-                                className="input w-24"
-                              />
-                            </td>
-                            <td className="px-4 py-2">
                               <div className="flex gap-1 items-center">
-                                <input type="number" min="0" step="any" value={numField(editTpl.yellow_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, yellow_pct: e.target.value ? Number(e.target.value) : null })} placeholder={`🟡 ${DEFAULT_YELLOW_PCT}`} aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
-                                <input type="number" min="0" step="any" value={numField(editTpl.red_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, red_pct: e.target.value ? Number(e.target.value) : null })} placeholder={`🔴 ${DEFAULT_RED_PCT}`} aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input w-20" />
+                                <input type="number" min="0" step="any" value={numField(editTpl.yellow_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, yellow_pct: e.target.value ? Number(e.target.value) : null })} placeholder={`🟡 ${DEFAULT_YELLOW_PCT}`} aria-label="เหลืองเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input shrink-0" style={{ width: 80, minWidth: 80, padding: "0.5rem" }} />
+                                <input type="number" min="0" step="any" value={numField(editTpl.red_pct ?? null)} onChange={(e) => setEditTpl((p) => p && { ...p, red_pct: e.target.value ? Number(e.target.value) : null })} placeholder={`🔴 ${DEFAULT_RED_PCT}`} aria-label="แดงเมื่อแย่กว่าค่าเฉลี่ย (%)" className="input shrink-0" style={{ width: 80, minWidth: 80, padding: "0.5rem" }} />
                                 <span className="text-xs text-gray-400">%</span>
                               </div>
                             </td>
@@ -586,9 +558,6 @@ export default function AdminPortfolioPage() {
                               {t.direction === "higher_better"
                                 ? "สูง = ดี"
                                 : "ต่ำ = ดี"}
-                            </td>
-                            <td className="px-4 py-3 text-gray-500">
-                              {t.target ?? "—"}
                             </td>
                             <td className="px-4 py-3 text-gray-500 text-xs">
                               {pctLabel(t)}
