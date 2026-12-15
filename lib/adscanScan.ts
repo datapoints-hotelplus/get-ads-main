@@ -10,7 +10,7 @@
  * Scanning never posts to Slack — see sendDailySummary().
  */
 import { getSupabase } from "@/lib/supabase";
-import { CPR_METRIC, FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, type CampaignCpr, slackSummary, spendBlock, spendSection, type SpendAccount, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
+import { CPR_METRIC, FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, type CampaignCpr, idleSection, slackSummary, spendBlock, spendSection, type SpendAccount, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
 import { getSlackLabels, getSlackSettings, getSpendAccounts, notifySlack } from "@/lib/adscanSlack";
 import { fetchAccountCampaignInsights, fetchAccountReachByAccount } from "@/lib/facebook";
 import { getFacebookAccessToken } from "@/lib/facebook-token";
@@ -352,5 +352,29 @@ async function buildSummary(day: string, labels?: Partial<SlackLabels>, spend?: 
     day, created: eps.filter((e) => e.first_seen === day), touched: eps.filter((e) => e.first_seen !== day),
     names, owners: await loadOwners(), link: site ? `${site}/adscan` : null,
     labels: labels ?? (await getSlackLabels()), acted,
-  }), ...spendSection(day, blocks)].join("\n");
+  }), ...idleSection(day, await idleAccounts(day), IDLE_LOOKBACK_DAYS), ...spendSection(day, blocks)].join("\n");
+}
+
+const IDLE_LOOKBACK_DAYS = 30;
+/** Active client accounts (ads_allpage, minus EXCLUDED_ACCOUNTS) with no spend on `day`, with their last spend date in the lookback. */
+async function idleAccounts(day: string) {
+  const sb = getSupabase();
+  const { data: pages, error } = await sb.from("ads_allpage").select("account_id,account_name").eq("is_active", true);
+  if (error) throw new Error(error.message);
+  const last = new Map<string, string>();
+  for (let off = 0; ; off += 1000) {
+    const { data, error: rErr } = await sb.from("ads_rawdata").select("account_id,date_start")
+      .gt("spend", 0).gte("date_start", addDays(day, -IDLE_LOOKBACK_DAYS)).lte("date_start", day).order("id").range(off, off + 999);
+    if (rErr) throw new Error(rErr.message);
+    for (const r of data ?? []) {
+      const id = String(r.account_id).replace(/^act_/, ""), d = r.date_start as string;
+      if (d > (last.get(id) ?? "")) last.set(id, d);
+    }
+    if ((data ?? []).length < 1000) break;
+  }
+  return (pages ?? [])
+    .filter((p) => !EXCLUDED_ACCOUNTS.has(p.account_id as string))
+    .map((p) => ({ id: (p.account_id as string).replace(/^act_/, ""), name: p.account_name as string }))
+    .filter((a) => last.get(a.id) !== day)
+    .map((a) => ({ name: a.name, lastSpend: last.get(a.id) ?? null }));
 }

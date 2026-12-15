@@ -432,7 +432,7 @@ export const SLACK_LABELS_DEFAULT = {
   fresh: "พบปัญหาใหม่",
   pending: "ยังไม่ได้แก้",
   noOwner: "ยังไม่มีผู้ดูแล", // keeps an alert visible when nobody holds its account
-  empty: "ไม่มีแคมเปญที่ต้องดูแลในวันนี้",
+  empty: "ไม่มีแคมเปญที่ต้องดูแลในวันนี้ :white_check_mark:",
   footer: "ดูรายละเอียดได้ที่ {link}", // {link} = <url|ADSCAN>, or "หน้า ADSCAN" when the site URL is unknown
   line: "{hotel} — {campaign} ({metric} {status}, {severity}, {days})", // one line per campaign
   sections: "split", // "split" = two sections (new / still open) with their headings, "merged" = one list, no section headings
@@ -677,6 +677,21 @@ export function slackSummary(p: {
   return lines.join("\n");
 }
 
+/** Active accounts with no spend on the data date (e.g. not topped up). lastSpend = newest date with spend in the lookback, null = none. */
+export function idleSection(day: string, idle: { name: string; lastSpend: string | null }[], lookbackDays: number): string[] {
+  if (!idle.length) return [];
+  const dayTh = new Date(day + "T00:00:00Z").toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "UTC" });
+  const stopped = (d: string) => Math.round((Date.parse(day) - Date.parse(d)) / 864e5);
+  // Recently stopped = named (likely not topped up); long dormant = one count line, so the list stays short.
+  const recent = idle.filter((a) => a.lastSpend).sort((a, b) => a.lastSpend!.localeCompare(b.lastSpend!) * -1 || a.name.localeCompare(b.name, "th"));
+  const dormant = idle.length - recent.length;
+  return [
+    "", `:red_circle: *Account ไม่มี Spend วันที่ ${dayTh} (${idle.length})*`,
+    ...recent.map((a) => `• ${a.name} — หยุดมา ${stopped(a.lastSpend!)} วัน`),
+    ...(dormant ? [`• อีก ${dormant} account ไม่มี Spend เกิน ${lookbackDays} วัน`] : []),
+  ];
+}
+
 /* ── Per-account spend summary appended to the daily Slack message ── */
 
 export type SpendAccount = { platform: "facebook" | "tiktok"; id: string; name: string; leadKeyword: string };
@@ -709,27 +724,30 @@ export function cleanSpendAccounts(input: unknown): SpendAccount[] {
 /** Campaign name counts as a lead campaign: contains the keyword, case ignored. Empty keyword = no lead lines. */
 export const isLeadCampaign = (name: string, keyword: string) => !!keyword && name.toLowerCase().includes(keyword.toLowerCase());
 
-/** Slack lines for the accounts, after a divider; empty when none are set. */
+/** Slack lines for the accounts in the fixed B2B layout, after a divider; empty when none are set. */
 export function spendSection(day: string, blocks: SpendBlock[]): string[] {
   if (!blocks.length) return [];
   const d = new Date(day + "T00:00:00Z");
-  const fmt = (o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("th-TH", { ...o, timeZone: "UTC" });
-  const dayTh = fmt({ day: "numeric", month: "short" });
-  const mtdTh = d.getUTCDate() === 1 ? dayTh : `1–${dayTh}`;
+  const dayTh = d.toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "UTC" });
+  const mtd = `${d.getUTCDate() === 1 ? "1" : `1-${d.getUTCDate()}`} ${d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" })}`;
   const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const num = (n: number) => n.toLocaleString("en-US");
-  const out = ["", "______________________________________", `*สรุปยอดรายบัญชี วันที่ ${dayTh} · สะสม ${mtdTh}*`];
+  const out = ["", "______________________________________", `*สรุปยอดโฆษณา B2B วันที่ ${dayTh}*`];
   for (const b of blocks) {
-    const a = b.account;
-    out.push("", `*${a.name}* (${a.platform === "tiktok" ? "TikTok" : "Facebook"} · ID ${a.id})`);
-    if (!b.day) out.push(`• ยังไม่มีข้อมูลของวันที่ ${dayTh}`);
-    else out.push(`• แคมเปญที่รัน: ${num(b.day.campaigns)}`);
-    if (a.leadKeyword) {
-      out.push(`• Lead (แคมเปญ ${a.leadKeyword}): ${b.day ? num(b.day.leads) : "–"} · สะสม ${num(b.mtd.leads)}`);
-      for (const c of b.day?.leadCampaigns ?? []) out.push(`   – ${c.name}: ${num(c.leads)} lead · Spend ${money(c.spend)}`);
-      out.push(`• Spend แคมเปญ ${a.leadKeyword}: ${b.day ? money(b.day.leadSpend) : "–"} · สะสม ${money(b.mtd.leadSpend)}`);
+    const a = b.account, tiktok = a.platform === "tiktok";
+    // Platform name alone; the account name is added only when two accounts share a platform.
+    const shared = blocks.filter((x) => x.account.platform === a.platform).length > 1;
+    const v = (f: (x: NonNullable<SpendBlock["day"]>) => string) => (b.day ? f(b.day) : "–");
+    out.push("", `${tiktok ? ":black_circle: Tiktok Ads" : ":large_blue_circle: META Ads"}${shared ? ` · ${a.name}` : ""}`);
+    if (!b.day) out.push(`ยังไม่มีข้อมูลของวันที่ ${dayTh}`);
+    out.push(`จำนวนแคมเปญ : ${v((x) => num(x.campaigns))}`);
+    if (tiktok) out.push(`Spend : ${v((x) => money(x.spend))}`, `Total Spend ${mtd} : ${money(b.mtd.spend)}`);
+    else {
+      if (a.leadKeyword) out.push(`จำนวนลีด : ${v((x) => num(x.leads))}`, `Spend Camp Lead : ${v((x) => money(x.leadSpend))}`);
+      else out.push(`Spend : ${v((x) => money(x.spend))}`);
+      out.push("", ...(a.leadKeyword ? [`Total Lead ${mtd} : ${num(b.mtd.leads)}`] : []), `Total Spend ${mtd} : ${money(b.mtd.spend)}`);
     }
-    out.push(`• Spend รวม: ${b.day ? money(b.day.spend) : "–"} · สะสม ${money(b.mtd.spend)}`);
+    out.push("________________");
   }
   return out;
 }

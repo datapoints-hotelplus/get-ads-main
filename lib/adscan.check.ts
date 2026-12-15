@@ -3,7 +3,7 @@
  * Run: node --experimental-strip-types lib/adscan.check.ts
  */
 import assert from "node:assert/strict";
-import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, cleanSpendAccounts, spendBlock, spendSection, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict } from "./adscan.ts";
+import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, cleanSpendAccounts, spendBlock, idleSection, spendSection, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict } from "./adscan.ts";
 
 const T: Template[] = [
   { name: "Message Campaign", metric: "cost_per_message", direction: "lower_better", green_min: 54, yellow_min: 66, green_op: "<=", yellow_op: "<=", campaign_filter: "MES" },
@@ -273,10 +273,14 @@ assert.deepEqual(fb.mtd, { spend: 250, leadSpend: 200, leads: 6 });
 const tt = spendBlock(acc[1], "2026-12-06", [sr("2026-12-05", "x", 10)]);
 assert.equal(tt.day, null, "no rows on the data date = not synced yet");
 const txt = spendSection("2026-12-06", [fb, tt]).join("\n");
-assert.match(txt, /\*H\+ Marcom\* \(Facebook · ID 1378870469122933\)\n• แคมเปญที่รัน: 2\n• Lead \(แคมเปญ LEAD\): 4 · สะสม 6\n   – LEAD \| A: 3 lead · Spend 100\.00\n   – lead old: 1 lead · Spend 0\.00\n• Spend แคมเปญ LEAD: 100\.00 · สะสม 200\.00\n• Spend รวม: 150\.00 · สะสม 250\.00/);
-assert.match(txt, /สะสม 1–6 ธ\.ค\./);
-assert.match(txt, /\*B2B TikTok\* \(TikTok · ID 7208846464850608129\)\n• ยังไม่มีข้อมูลของวันที่ 6 ธ\.ค\.\n• Spend รวม: – · สะสม 10\.00/);
-assert.match(spendSection("2026-12-01", [fb]).join("\n"), /สะสม 1 ธ\.ค\.\*/, "1st of month: no 1–1 range");
+assert.match(txt, /\*สรุปยอดโฆษณา B2B วันที่ 6 ธ\.ค\.\*/);
+assert.match(txt, /:large_blue_circle: META Ads\nจำนวนแคมเปญ : 2\nจำนวนลีด : 4\nSpend Camp Lead : 100\.00\n\nTotal Lead 1-6 Dec : 6\nTotal Spend 1-6 Dec : 250\.00\n________________/);
+assert.match(txt, /:black_circle: Tiktok Ads\nยังไม่มีข้อมูลของวันที่ 6 ธ\.ค\.\nจำนวนแคมเปญ : –\nSpend : –\nTotal Spend 1-6 Dec : 10\.00\n________________/);
+assert.match(spendSection("2026-12-01", [fb]).join("\n"), /Total Lead 1 Dec : /, "1st of month: no 1-1 range");
+assert.match(spendSection("2026-12-06", [fb, fb]).join("\n"), /META Ads · H\+ Marcom/, "two accounts on one platform: name added");
 assert.deepEqual(spendSection("2026-12-06", []), [], "no accounts = message unchanged");
+const idleTxt = idleSection("2026-12-06", [{ name: "Old", lastSpend: null }, { name: "B", lastSpend: "2026-12-03" }, { name: "A", lastSpend: "2026-12-05" }], 30).join("\n");
+assert.equal(idleTxt, "\n:red_circle: *Account ไม่มี Spend วันที่ 6 ธ.ค. (3)*\n• A — หยุดมา 1 วัน\n• B — หยุดมา 3 วัน\n• อีก 1 account ไม่มี Spend เกิน 30 วัน", "just-stopped first, dormant counted");
+assert.deepEqual(idleSection("2026-12-06", [], 30), [], "all spending = message unchanged");
 
 console.log("OK — adscan: Reach (Facebook cost_per_result), persistent episodes, severity bands, culprit/best, effect, new campaigns judged at once, zero-result, unsupported templates, slack summary, hotel Frequency");
