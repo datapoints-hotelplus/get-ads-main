@@ -718,18 +718,18 @@ export function spendSection(day: string, blocks: SpendBlock[]): string[] {
   const mtdTh = d.getUTCDate() === 1 ? dayTh : `1–${dayTh}`;
   const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const num = (n: number) => n.toLocaleString("en-US");
-  const out = ["", "______________________________________", `:bar_chart: *สรุปยอดรายบัญชี วันที่ ${dayTh} · สะสม ${mtdTh}*`];
+  const out = ["", "______________________________________", `*สรุปยอดรายบัญชี วันที่ ${dayTh} · สะสม ${mtdTh}*`];
   for (const b of blocks) {
     const a = b.account;
-    out.push("", `${a.platform === "tiktok" ? ":musical_note:" : ":large_blue_circle:"} *${a.name}* (${a.platform === "tiktok" ? "TikTok" : "Facebook"} · ID ${a.id})`);
-    if (!b.day) out.push(`:warning: ยังไม่มีข้อมูลของวันที่ ${dayTh}`);
-    else out.push(`:rocket: แคมเปญที่รัน: ${num(b.day.campaigns)}`);
+    out.push("", `*${a.name}* (${a.platform === "tiktok" ? "TikTok" : "Facebook"} · ID ${a.id})`);
+    if (!b.day) out.push(`• ยังไม่มีข้อมูลของวันที่ ${dayTh}`);
+    else out.push(`• แคมเปญที่รัน: ${num(b.day.campaigns)}`);
     if (a.leadKeyword) {
-      out.push(`:dart: Lead (แคมเปญ ${a.leadKeyword}): ${b.day ? num(b.day.leads) : "–"} · สะสม ${num(b.mtd.leads)}`);
-      for (const c of b.day?.leadCampaigns ?? []) out.push(`      ▸ ${c.name}: ${num(c.leads)} lead · Spend ${money(c.spend)}`);
-      out.push(`:moneybag: Spend แคมเปญ ${a.leadKeyword}: ${b.day ? money(b.day.leadSpend) : "–"} · สะสม ${money(b.mtd.leadSpend)}`);
+      out.push(`• Lead (แคมเปญ ${a.leadKeyword}): ${b.day ? num(b.day.leads) : "–"} · สะสม ${num(b.mtd.leads)}`);
+      for (const c of b.day?.leadCampaigns ?? []) out.push(`   – ${c.name}: ${num(c.leads)} lead · Spend ${money(c.spend)}`);
+      out.push(`• Spend แคมเปญ ${a.leadKeyword}: ${b.day ? money(b.day.leadSpend) : "–"} · สะสม ${money(b.mtd.leadSpend)}`);
     }
-    out.push(`:money_with_wings: Spend รวม: ${b.day ? money(b.day.spend) : "–"} · สะสม ${money(b.mtd.spend)}`);
+    out.push(`• Spend รวม: ${b.day ? money(b.day.spend) : "–"} · สะสม ${money(b.mtd.spend)}`);
   }
   return out;
 }
