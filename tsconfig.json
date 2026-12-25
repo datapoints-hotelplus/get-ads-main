@@ -6,6 +6,7 @@
     "skipLibCheck": true,
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "esModuleInterop": true,
     "module": "esnext",
     "moduleResolution": "bundler",
@@ -33,9 +34,8 @@
   "exclude": [
     "node_modules",
     // *.check.ts are standalone self-checks run directly by node
-    // (`node --experimental-strip-types <file>`), never bundled. They import
-    // with explicit .ts extensions, which node requires and the app's
-    // bundler-style moduleResolution rejects.
+    // (`node --experimental-strip-types <file>`), never bundled. lib/adscan.ts
+    // imports ./portfolio.ts with its extension for the same reason: node requires it.
     "**/*.check.ts"
   ]
 }

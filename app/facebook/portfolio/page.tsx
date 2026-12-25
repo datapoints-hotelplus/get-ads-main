@@ -15,6 +15,7 @@ type Template = LightRule & {
 type Profile = { id: string; name: string };
 
 type AccountRow = {
+  account_id: string;
   account_name: string;
   spend: number;
   metrics: Record<string, number | null>;
@@ -68,7 +69,7 @@ function fmtUnit(metric: string): string {
 }
 
 // ── KPI Card ─────────────────────────────────────────────────────────────────
-function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; index: number }) {
+function KpiCard({ tpl, rows, avgRows, index }: { tpl: Template; rows: AccountRow[]; avgRows: AccountRow[]; index: number }) {
   const [sortDir, setSortDir] = useState<"asc" | "desc">(
     tpl.direction === "lower_better" ? "asc" : "desc",
   );
@@ -79,7 +80,8 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
 
 
   // Accounts without a value (no matching campaign / result) are left out, not counted as 0.
-  const avg = average(rows.map((r) => r.metrics[tpl.id]));
+  // Average over every account (avgRows), whatever subset is shown — so a portfolio is judged against the whole.
+  const avg = average(avgRows.map((r) => r.metrics[tpl.id]));
   const lightOf = (r: AccountRow) => trafficLight(r.metrics[tpl.id], tpl, avg);
 
   const lights = rows.map(lightOf);
@@ -129,7 +131,7 @@ function KpiCard({ tpl, rows, index }: { tpl: Template; rows: AccountRow[]; inde
         {/* Average / colour rule — 2 equal boxes */}
         <div className="grid grid-cols-2 gap-2 mb-2.5">
           <div className="bg-gray-50 rounded-xl p-2.5">
-            <p className="text-[10px] text-gray-400 font-medium mb-0.5">Average</p>
+            <p className="text-[10px] text-gray-400 font-medium mb-0.5">Average (ทุก account {avgRows.length})</p>
             <p className="text-sm font-bold text-gray-900 leading-tight truncate">{fmt(avg, tpl.metric)}</p>
             {unit && <p className="text-[10px] text-gray-400">{unit}</p>}
           </div>
@@ -469,6 +471,7 @@ export default function PortfolioPage() {
   });
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [data, setData] = useState<PortfolioData | null>(null);
+  const [shownIds, setShownIds] = useState<Set<string>>(new Set()); // the selection the report was searched with
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [latestDate, setLatestDate] = useState<string | null>(null);
@@ -516,9 +519,12 @@ export default function PortfolioPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profileKey]);
 
+  // data holds every account (for the average); only the searched selection is shown.
   // Accounts that spent nothing in the range: listed apart, kept out of averages and colours.
-  const active = (data?.rows ?? []).filter((r) => r.spend > 0);
-  const idle = (data?.rows ?? []).filter((r) => !(r.spend > 0));
+  const allActive = (data?.rows ?? []).filter((r) => r.spend > 0);
+  const shown = (data?.rows ?? []).filter((r) => shownIds.has(r.account_id));
+  const active = shown.filter((r) => r.spend > 0);
+  const idle = shown.filter((r) => !(r.spend > 0));
 
   function handleSearch() {
     if (selectedProfiles.size === 0) return;
@@ -527,12 +533,15 @@ export default function PortfolioPage() {
     // Templates are identical across profiles, so any selected profile_id works;
     // the account union is what actually scopes the report.
     const params = new URLSearchParams({ profile_id: [...selectedProfiles][0], dateFrom, dateTo });
-    selectedAccounts.forEach((id) => params.append("account_ids", id));
+    // Fetch every account so the average covers all of them; the selection only filters what's shown.
+    const ids = allAccounts.length ? allAccounts.map((a) => a.account_id) : [...selectedAccounts];
+    ids.forEach((id) => params.append("account_ids", id));
+    const picked = new Set(selectedAccounts);
     fetch(`/api/portfolio?${params}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.error) setError(d.error);
-        else setData(d);
+        else { setData(d); setShownIds(picked); }
       })
       .finally(() => setLoading(false));
   }
@@ -615,7 +624,7 @@ export default function PortfolioPage() {
         {data && data.templates.length > 0 && active.length > 0 && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {data.templates.map((tpl, i) => (
-              <KpiCard key={tpl.id} tpl={tpl} rows={active} index={i} />
+              <KpiCard key={tpl.id} tpl={tpl} rows={active} avgRows={allActive} index={i} />
             ))}
           </div>
         )}

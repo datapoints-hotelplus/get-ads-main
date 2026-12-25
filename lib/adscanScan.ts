@@ -10,7 +10,7 @@
  * Scanning never posts to Slack — see sendDailySummary().
  */
 import { getSupabase } from "@/lib/supabase";
-import { CPR_METRIC, FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, type CampaignCpr, idleSection, slackSummary, spendBlock, spendSection, type SpendAccount, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
+import { CPR_METRIC, FOLLOW_DAYS, FREQ_PREFIX, TREND_DAYS, WINDOW, applyDay, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, type CampaignCpr, idleSection, slackSummary, spendBlock, spendSection, withAverages, type SpendAccount, type AccountReach, type Episode, type RawRow, type SlackLabels, type Template, type Verdict } from "@/lib/adscan";
 import { getSlackLabels, getSlackSettings, getSpendAccounts, notifySlack } from "@/lib/adscanSlack";
 import { fetchAccountCampaignInsights, fetchAccountReachByAccount } from "@/lib/facebook";
 import { getFacebookAccessToken } from "@/lib/facebook-token";
@@ -57,7 +57,7 @@ async function frequencyFor(day: string, rows: RawRow[], templates: Template[]):
     );
     if (error) console.error("[adscan] frequency: could not store reach (migration 046?):", error.message);
   }
-  return { verdicts: evaluateFrequency(rows, templates, reach, day), failed, reached: reach.size };
+  return { verdicts: evaluateFrequency(rows, withAverages(templates, rows, day, reach), reach, day), failed, reached: reach.size };
 }
 
 /**
@@ -96,7 +96,7 @@ async function cprFor(day: string, rows: RawRow[], templates: Template[]): Promi
     );
     if (error) console.error("[adscan] could not store cost_per_result (migration 047?):", error.message);
   }
-  return { verdicts: evaluateCpr(rows, templates, cpr, day), failed, fetched: accounts.length - failed.size };
+  return { verdicts: evaluateCpr(rows, withAverages(templates, rows, day, undefined, cpr), cpr, day), failed, fetched: accounts.length - failed.size };
 }
 
 /** Scan every unscanned data date up to the newest one in ads_rawdata. Returns days applied. */
@@ -193,7 +193,7 @@ export async function scanPending(): Promise<number> {
   for (const day of todo) {
     const from = addDays(day, -(TREND_DAYS - 1));
     const slice = rows.filter((r) => r.date_start >= from && r.date_start <= day);
-    applyDay(open, created, evaluate(slice, (templates ?? []) as Template[], day), day);
+    applyDay(open, created, evaluate(slice, withAverages((templates ?? []) as Template[], slice, day), day), day);
   }
   if (freq) {
     // Accounts whose Facebook call failed keep their open alert as is (not closed, not extended).

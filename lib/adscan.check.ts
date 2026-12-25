@@ -3,7 +3,7 @@
  * Run: node --experimental-strip-types lib/adscan.check.ts
  */
 import assert from "node:assert/strict";
-import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, cleanSpendAccounts, spendBlock, idleSection, spendSection, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict } from "./adscan.ts";
+import { SLACK_LABELS_DEFAULT, applyDay, cleanSlackLabels, cleanSpendAccounts, spendBlock, idleSection, spendSection, cprTemplateFor, evaluate, evaluateCpr, evaluateFrequency, frequencyTemplate, renderSlackLine, slackHeadingError, slackLabelsFromForm, slackLineError, slackSummary, slackTemplateFromLabels, slackTemplateToLabels, type Episode, type RawRow, type Template, type Verdict, withAverages } from "./adscan.ts";
 
 const T: Template[] = [
   { name: "Message Campaign", metric: "cost_per_message", direction: "lower_better", green_min: 54, yellow_min: 66, green_op: "<=", yellow_op: "<=", campaign_filter: "MES" },
@@ -53,6 +53,33 @@ assert.equal(tiny.sev, "ok", "฿35/week is below MIN_SPEND → not judged, not 
 // medium: between green and yellow
 const mid = evaluate([...Array(30)].map((_, d) => row("m", "MES | Mid", "S", "a", d, 60, 1)), T, LATEST)[0];
 assert.equal(mid.sev, "medium", "฿60: over green ฿54, within yellow ฿66");
+
+// ── thresholds from the average of every hotel (templates saved today have no fixed limits and ops ">=") ──
+{
+  const tpl = (metric: string, campaign_filter: string | null): Template =>
+    ({ name: metric, metric, direction: "lower_better", green_min: null, yellow_min: null, green_op: ">=", yellow_op: ">=", campaign_filter, yellow_pct: 30, red_pct: 60 });
+  const at = (acct: string, name: string, spend: number, msgs: number): RawRow => ({ ...row(acct + name, name, "S", "a", 0, spend, msgs), account_id: acct });
+  const M = [tpl("cost_per_message", "MES")];
+  // ฿50, ฿50, ฿50, ฿250 per message → average ฿100 → yellow from ฿130, red from ฿160
+  const all = [at("1", "MES", 500, 10), at("2", "MES", 500, 10), at("3", "MES", 500, 10), at("4", "MES", 2500, 10)];
+  const mine = all.filter((r) => r.account_id === "4");
+  const [lim] = withAverages(M, all, LATEST);
+  assert.deepEqual([lim.green_min, lim.yellow_min], [130, 160]);
+  assert.equal(evaluate(mine, withAverages(M, all, LATEST), LATEST)[0].sev, "critical", "an all-expensive portfolio is red against every hotel");
+  assert.equal(evaluate(all, withAverages(M, all, LATEST), LATEST).filter((x) => x.kind === "issue").length, 1);
+  assert.deepEqual(evaluate(all, M, LATEST), [], "no limits = not judged, never red by accident");
+  assert.deepEqual(evaluate([at("1", "MES", 500, 0)], withAverages(M, [at("1", "MES", 500, 0)], LATEST), LATEST), [], "nobody has a result → no average → not judged");
+
+  const F = [tpl("frequency", null)];
+  const reach = new Map(["1", "2", "3", "4"].map((id) => [id, { reach: 100, impressions: id === "4" ? 500 : 100 }])); // average 2 → red from 3.2
+  assert.deepEqual(evaluateFrequency(all, withAverages(F, all, LATEST, reach), reach, LATEST).filter((x) => x.sev === "critical").map((x) => x.id), ["freq-4"]);
+
+  const C = [tpl("cost_per_result", "AWN")];
+  const awn = ["1", "2", "3", "4"].map((id) => at(id, "AWN", 500, 0));
+  // results in people, price per 1,000: the average must stay in the price's unit
+  const cpr = new Map(awn.map((r) => [r.campaign_id, { spend: 500, results: 1e5, cost_per_result: r.account_id === "4" ? 25 : 5 }]));
+  assert.deepEqual(evaluateCpr(awn, withAverages(C, awn, LATEST, undefined, cpr), cpr, LATEST).filter((x) => x.sev === "critical").map((x) => x.hotelId), ["act_4"]);
+}
 
 // ── persistent episodes ──
 const open = new Map<string, Episode>();

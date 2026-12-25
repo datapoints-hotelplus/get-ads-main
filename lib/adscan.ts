@@ -5,9 +5,9 @@
  *
  *   - Which campaigns: name starts with a template's campaign_filter prefix
  *     (MES / PL / ENG …), same matching as /api/portfolio.
- *   - Thresholds: the template's green / yellow, so editing Portfolio Template
- *     changes ADSCAN too. ≤ green ok, ≤ yellow medium, worse = critical,
- *     ≥ 30% better than green = good news.
+ *   - Thresholds: withAverages() — the template's 🟡 / 🔴 % over the average of
+ *     every hotel, the Portfolio rule. Below green ok, below yellow medium, else
+ *     critical; ≥ 30% better than green = good news.
  *   - Window: the last WINDOW days that have data (not "today" — the sync can lag).
  *
  * Cost-per-result templates are judged per campaign from the daily rows.
@@ -16,6 +16,8 @@
  * rows can't give — summing daily reach counts the same person every day — so the
  * reach comes from Facebook at account level, the way Portfolio gets it.
  */
+
+import { average, pcts } from "./portfolio.ts";
 
 export const WINDOW = 7;
 export const TREND_DAYS = 30;
@@ -48,6 +50,7 @@ export type Template = {
   name: string; metric: string; direction: string;
   green_min: number | null; yellow_min: number | null;
   green_op: string; yellow_op: string; campaign_filter: string | null;
+  yellow_pct?: number | null; red_pct?: number | null;
 };
 
 export type Sev = "critical" | "medium" | "good" | "ok" | "wait" | "follow";
@@ -104,13 +107,56 @@ const node = (name: string, a: Agg, total: number, sub?: string): Node => ({
   cpr: costOf(a), cpm: a.impr > 0 ? (a.spend / a.impr) * 1000 : null, ctr: a.impr > 0 ? (a.clicks / a.impr) * 100 : null, mark: "",
 });
 
-/** A lower-is-better template with both limits whose campaign_filter prefix matches the name. */
+/** A lower-is-better template whose campaign_filter prefix matches the name. */
 const usable = (t: Template, campaignName: string) =>
-  t.direction === "lower_better" && t.green_min != null && t.yellow_min != null &&
+  t.direction === "lower_better" &&
   (t.campaign_filter ?? "").split(",").map((p) => p.trim()).filter(Boolean).some((p) => campaignName.startsWith(p));
 
 export function templateFor(campaignName: string, templates: Template[]): Template | null {
   return templates.find((t) => RESULT_COL[t.metric] && usable(t, campaignName)) ?? null;
+}
+
+/**
+ * Fills each template's limits from the average, like Portfolio: one value per hotel over
+ * the window, their mean, then 🟡 / 🔴 % above it. Pass EVERY hotel's rows / reach / cpr,
+ * not just one user's, or a portfolio that is expensive throughout looks normal.
+ * No average (no hotel has a result) → null limits → evaluate*() skips the template.
+ */
+export function withAverages(
+  templates: Template[], rows: RawRow[], latest: string,
+  reach: Map<string, AccountReach> = new Map(), cpr: Map<string, CampaignCpr> = new Map(),
+): Template[] {
+  const from = addDays(latest, -(WINDOW - 1));
+  const win = rows.filter((r) => r.date_start >= from && r.date_start <= latest);
+  return templates.map((t) => {
+    const perHotel = new Map<string, { spend: number; res: number }>();
+    const put = (acct: string, spend: number, res: number) => {
+      const a = perHotel.get(acct) ?? { spend: 0, res: 0 };
+      perHotel.set(acct, { spend: a.spend + spend, res: a.res + res });
+    };
+    if (t.metric === "frequency") {
+      for (const [acct, r] of reach) put(acct, r.impressions, r.reach);
+    } else if (t.metric === CPR_METRIC) {
+      const seen = new Set<string>();
+      for (const r of win) {
+        const fb = cpr.get(r.campaign_id);
+        if (!fb || seen.has(r.campaign_id) || !usable(t, r.campaign_name)) continue;
+        seen.add(r.campaign_id);
+        // spend ÷ cost_per_result, not fb.results: stays in the unit Facebook prices in.
+        // ponytail: people reached by two campaigns of one hotel count twice; Portfolio's extra de-duplicated call if it matters.
+        put(r.account_id, fb.spend, fb.cost_per_result > 0 ? fb.spend / fb.cost_per_result : 0);
+      }
+    } else if (RESULT_COL[t.metric]) {
+      const { col } = RESULT_COL[t.metric];
+      for (const r of win) if (usable(t, r.campaign_name)) put(r.account_id, +r.spend || 0, +(r[col] as number) || 0);
+    }
+    const avg = average([...perHotel.values()].map((a) => (a.res > 0 && a.spend > 0 ? a.spend / a.res : null)));
+    const { yellow, red } = pcts({ direction: "lower_better", yellow_pct: t.yellow_pct, red_pct: t.red_pct });
+    return {
+      ...t, green_op: "<", yellow_op: "<", // Portfolio: exactly at the % already counts as 🟡 / 🔴
+      green_min: avg == null ? null : avg * (1 + yellow / 100), yellow_min: avg == null ? null : avg * (1 + red / 100),
+    };
+  });
 }
 
 /**
@@ -129,10 +175,10 @@ export function evaluate(rows: RawRow[], templates: Template[], latest: string):
   for (const [cid, crow] of byCampaign) {
     const first = crow[0];
     const t = templateFor(first.campaign_name, templates);
-    if (!t) continue;
+    if (!t || t.green_min == null || t.yellow_min == null) continue;
     const { col, label: resLabel, metric } = RESULT_COL[t.metric];
     const green = Number(t.green_min), yellow = Number(t.yellow_min);
-    const dec = green < 10 ? 2 : 0;
+    const dec = green < 1 ? 3 : green < 10 ? 2 : 0;
 
     const win = crow.filter((r) => r.date_start >= windowFrom && r.date_start <= latest);
     const total = emptyAgg();
@@ -245,14 +291,14 @@ export const FREQ_PREFIX = "freq-";
 export type AccountReach = { reach: number; impressions: number };
 
 /**
- * Portfolio's Frequency template, if a usable one exists: lower is better, both
- * limits set, and no campaign filter — a filtered template is a per-campaign KPI,
+ * Portfolio's Frequency template, if a usable one exists: lower is better
+ * and no campaign filter — a filtered template is a per-campaign KPI,
  * which would need per-campaign reach from Facebook (skipped, see docs).
  */
 export function frequencyTemplate(templates: Template[]): Template | null {
   return (
     templates.find(
-      (t) => t.metric === "frequency" && t.direction === "lower_better" && t.green_min != null && t.yellow_min != null && !(t.campaign_filter ?? "").trim(),
+      (t) => t.metric === "frequency" && t.direction === "lower_better" && !(t.campaign_filter ?? "").trim(),
     ) ?? null
   );
 }
@@ -261,12 +307,10 @@ export function frequencyTemplate(templates: Template[]): Template | null {
  * One verdict per hotel that spent in the window and has reach from Facebook.
  * Frequency = impressions ÷ reach of the whole account over the last WINDOW days
  * (Portfolio's formula and source). `reach` is keyed by bare account id.
- * ponytail: Frequency grows with the window, so the Portfolio limits are read as
- * 7-day limits; a separate limit per window if the team sets them for 30 days.
  */
 export function evaluateFrequency(rows: RawRow[], templates: Template[], reach: Map<string, AccountReach>, latest: string): Verdict[] {
   const t = frequencyTemplate(templates);
-  if (!t) return [];
+  if (!t || t.green_min == null || t.yellow_min == null) return [];
   const windowFrom = addDays(latest, -(WINDOW - 1));
   const green = Number(t.green_min), yellow = Number(t.yellow_min);
 
@@ -305,7 +349,7 @@ export function evaluateFrequency(rows: RawRow[], templates: Template[], reach: 
     const kind = sev === "ok" ? "ok" : "issue";
     out.push({
       ...base, kind, sev,
-      headline: kind === "issue" ? `คนเห็นโฆษณาเฉลี่ย ${f} ครั้งใน ${WINDOW} วัน (เกณฑ์ ≤ ${green})` : `Frequency ${f} อยู่ในเกณฑ์`,
+      headline: kind === "issue" ? `คนเห็นโฆษณาเฉลี่ย ${f} ครั้งใน ${WINDOW} วัน (เกณฑ์ ≤ ${green.toFixed(2)})` : `Frequency ${f} อยู่ในเกณฑ์`,
       action: kind === "issue" ? "ลดการซ้อนกันของกลุ่มเป้าหมายระหว่าง Campaign ขยาย Audience หรือเปลี่ยน Creative เพื่อไม่ให้คนเดิมเห็นโฆษณาซ้ำ ๆ" : "",
       why: kind === "issue" ? `${fb.impressions.toLocaleString("en-US")} impressions ต่อ ${fb.reach.toLocaleString("en-US")} คน (นับคนไม่ซ้ำทุก Campaign ของโรงแรม)` + (top.length ? ` · Campaign ที่ลงโฆษณามากสุด: ${top.join(", ")}` : "") : "",
       effect: "",
@@ -347,9 +391,9 @@ export function evaluateCpr(rows: RawRow[], templates: Template[], cpr: Map<stri
     const first = win[0];
     const t = cprTemplateFor(first.campaign_name, templates);
     const fb = cpr.get(cid);
-    if (!t || !fb || !(fb.spend > 0)) continue;
+    if (!t || t.green_min == null || t.yellow_min == null || !fb || !(fb.spend > 0)) continue;
     const green = Number(t.green_min), yellow = Number(t.yellow_min);
-    const dec = green < 10 ? 2 : 0;
+    const dec = green < 1 ? 3 : green < 10 ? 2 : 0;
     const value = fb.results > 0 && fb.cost_per_result > 0 ? fb.cost_per_result : null;
     const impr = win.reduce((s, r) => s + (+r.impressions || 0), 0);
     const tree: Verdict["tree"] = { name: first.campaign_name, spend: fb.spend, share: 100, res: fb.results, cpr: value, cpm: impr > 0 ? (fb.spend / impr) * 1000 : null, ctr: null, mark: "", sets: [] };

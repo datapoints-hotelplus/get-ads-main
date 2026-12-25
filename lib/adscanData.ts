@@ -2,11 +2,12 @@
  * lib/adscanData.ts
  * Loads everything ADSCAN shows for one user, scoped to the ad accounts they
  * may see. This is where "can't cross portfolios even knowing the URL" holds:
- * rows, alerts and actions are all read only for the user's own accounts.
+ * only the user's own accounts' rows are judged and returned. Every hotel's
+ * rows are read, but just for the averages the thresholds come from.
  */
 import { getSupabase } from "@/lib/supabase";
 import type { Role } from "@/lib/access";
-import { FOLLOW_DAYS, TREND_DAYS, bySev, evaluate, evaluateCpr, evaluateFrequency, type AccountReach, type CampaignCpr, type RawRow, type Template, type Verdict } from "@/lib/adscan";
+import { FOLLOW_DAYS, TREND_DAYS, bySev, evaluate, evaluateCpr, evaluateFrequency, withAverages, type AccountReach, type CampaignCpr, type RawRow, type Template, type Verdict } from "@/lib/adscan";
 import { EXCLUDED_ACCOUNTS, RAW_COLS as COLS, addDays, scanPending } from "@/lib/adscanScan";
 
 export type Action = {
@@ -43,7 +44,9 @@ export async function loadAdscan(userId: string, role: Role): Promise<AdscanPayl
   // Accounts this user may see: admin and HR (view-only, has no grants) → every active account; specialist → own grants.
   const { data: pages, error: pErr } = await sb.from("ads_allpage").select("account_id,account_name").eq("is_active", true);
   if (pErr) throw new Error(pErr.message);
-  let allowed = (pages ?? []).filter((p) => !EXCLUDED_ACCOUNTS.has(p.account_id));
+  const everyone = (pages ?? []).filter((p) => !EXCLUDED_ACCOUNTS.has(p.account_id));
+  const everyBare = everyone.map((p) => (p.account_id as string).replace(/^act_/, ""));
+  let allowed = everyone;
   if (role !== "admin" && role !== "hr") {
     const { data: grants, error } = await sb.from("ads_user_page_permissions").select("account_id").eq("user_id", userId);
     if (error) throw new Error(error.message);
@@ -61,13 +64,13 @@ export async function loadAdscan(userId: string, role: Role): Promise<AdscanPayl
   if (!latest) return empty;
   const from = addDays(latest, -(TREND_DAYS - 1));
 
-  const rows: RawRow[] = [];
+  const allRows: RawRow[] = []; // every hotel, for the averages
   for (let off = 0; ; off += 1000) {
     // Stable order is required for .range() pagination (see /api/portfolio).
-    const { data, error } = await sb.from("ads_rawdata").select(COLS).in("account_id", bare)
+    const { data, error } = await sb.from("ads_rawdata").select(COLS).in("account_id", everyBare)
       .gte("date_start", from).lte("date_start", latest).order("id").range(off, off + 999);
     if (error) throw new Error(error.message);
-    rows.push(...((data ?? []) as unknown as RawRow[]));
+    allRows.push(...((data ?? []) as unknown as RawRow[]));
     if ((data ?? []).length < 1000) break;
   }
 
@@ -98,17 +101,19 @@ export async function loadAdscan(userId: string, role: Role): Promise<AdscanPayl
 
   // Hotel Frequency: the reach stored by the scan for this data date (never fetched here).
   const reach = new Map<string, AccountReach>();
-  const { data: fr, error: fErr } = await sb.from("adscan_freq").select("account_id,reach,impressions").eq("data_date", latest).in("account_id", bare);
+  const { data: fr, error: fErr } = await sb.from("adscan_freq").select("account_id,reach,impressions").eq("data_date", latest).in("account_id", everyBare);
   if (fErr && !/adscan_freq/.test(fErr.message)) throw new Error(fErr.message);
   if (fErr) needsMigration ??= "046_adscan_frequency.sql";
   for (const r of fr ?? []) reach.set(r.account_id as string, { reach: Number(r.reach), impressions: Number(r.impressions) });
   // Reach campaigns: Facebook's cost_per_result stored by the scan for this data date.
   const cpr = new Map<string, CampaignCpr>();
-  const { data: cr, error: cErr } = await sb.from("adscan_cpr").select("campaign_id,spend,results,cost_per_result").eq("data_date", latest).in("account_id", bare);
+  const { data: cr, error: cErr } = await sb.from("adscan_cpr").select("campaign_id,spend,results,cost_per_result").eq("data_date", latest).in("account_id", everyBare);
   if (cErr && !/adscan_cpr/.test(cErr.message)) throw new Error(cErr.message);
   if (cErr) needsMigration ??= "047_adscan_cpr.sql";
   for (const r of cr ?? []) cpr.set(r.campaign_id as string, { spend: Number(r.spend), results: Number(r.results), cost_per_result: Number(r.cost_per_result) });
-  const tpls = (templates ?? []) as Template[];
+  const tpls = withAverages((templates ?? []) as Template[], allRows, latest, reach, cpr);
+  const own = new Set(bare);
+  const rows = allRows.filter((r) => own.has(r.account_id)); // only these are judged and returned
   const verdicts = [...evaluate(rows, tpls, latest), ...evaluateFrequency(rows, tpls, reach, latest), ...evaluateCpr(rows, tpls, cpr, latest)].sort(bySev);
 
   const cutoff = Date.now() - FOLLOW_DAYS * 864e5;

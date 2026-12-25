@@ -1,7 +1,7 @@
 /**
  * lib/portfolio.ts
  * Traffic lights for /facebook/portfolio KPI cards: how much worse than the average
- * of the accounts shown. worse ≥ red_pct → red, worse ≥ yellow_pct → yellow, else green.
+ * of every account, whichever are shown. ADSCAN uses the same rule (withAverages). worse ≥ red_pct → red, worse ≥ yellow_pct → yellow, else green.
  * (target / green_min / yellow_min / threshold_mode columns are no longer used.)
  */
 export type Light = "green" | "yellow" | "red" | "gray";

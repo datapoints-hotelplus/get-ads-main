@@ -380,7 +380,7 @@ export async function GET(req: NextRequest) {
       }
       metrics[t.id] = getMetricValue(t.metric, a);
     }
-    return { account_name: accountLabels[i], spend: baseAgg.spend, clicks: baseAgg.clicks, impressions: baseAgg.impressions, reach: baseAgg.reach, leads: baseAgg.leads, messages: baseAgg.messages, purchases: baseAgg.purchases, purchase_value: baseAgg.purchase_value, metrics };
+    return { account_id: acctId, account_name: accountLabels[i], spend: baseAgg.spend, clicks: baseAgg.clicks, impressions: baseAgg.impressions, reach: baseAgg.reach, leads: baseAgg.leads, messages: baseAgg.messages, purchases: baseAgg.purchases, purchase_value: baseAgg.purchase_value, metrics };
   });
 
   return NextResponse.json({ templates, profile, rows, presetIds, allAccounts, __fbReq: __getFbReqCount() });
