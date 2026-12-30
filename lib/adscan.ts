@@ -726,13 +726,13 @@ export function idleSection(day: string, idle: { name: string; lastSpend: string
   if (!idle.length) return [];
   const dayTh = new Date(day + "T00:00:00Z").toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "UTC" });
   const stopped = (d: string) => Math.round((Date.parse(day) - Date.parse(d)) / 864e5);
-  // Recently stopped = named (likely not topped up); long dormant = one count line, so the list stays short.
+  // Recently stopped first (likely not topped up), then the long dormant ones; every account is named.
   const recent = idle.filter((a) => a.lastSpend).sort((a, b) => a.lastSpend!.localeCompare(b.lastSpend!) * -1 || a.name.localeCompare(b.name, "th"));
-  const dormant = idle.length - recent.length;
+  const dormant = idle.filter((a) => !a.lastSpend).sort((a, b) => a.name.localeCompare(b.name, "th"));
   return [
     "", `:red_circle: *Account ไม่มี Spend วันที่ ${dayTh} (${idle.length})*`,
     ...recent.map((a) => `• ${a.name} — หยุดมา ${stopped(a.lastSpend!)} วัน`),
-    ...(dormant ? [`• อีก ${dormant} account ไม่มี Spend เกิน ${lookbackDays} วัน`] : []),
+    ...dormant.map((a) => `• ${a.name} — หยุดมาเกิน ${lookbackDays} วัน`),
   ];
 }
 

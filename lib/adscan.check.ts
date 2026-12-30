@@ -307,7 +307,7 @@ assert.match(spendSection("2026-12-01", [fb]).join("\n"), /Total Lead 1 Dec : /,
 assert.match(spendSection("2026-12-06", [fb, fb]).join("\n"), /META Ads · H\+ Marcom/, "two accounts on one platform: name added");
 assert.deepEqual(spendSection("2026-12-06", []), [], "no accounts = message unchanged");
 const idleTxt = idleSection("2026-12-06", [{ name: "Old", lastSpend: null }, { name: "B", lastSpend: "2026-12-03" }, { name: "A", lastSpend: "2026-12-05" }], 30).join("\n");
-assert.equal(idleTxt, "\n:red_circle: *Account ไม่มี Spend วันที่ 6 ธ.ค. (3)*\n• A — หยุดมา 1 วัน\n• B — หยุดมา 3 วัน\n• อีก 1 account ไม่มี Spend เกิน 30 วัน", "just-stopped first, dormant counted");
+assert.equal(idleTxt, "\n:red_circle: *Account ไม่มี Spend วันที่ 6 ธ.ค. (3)*\n• A — หยุดมา 1 วัน\n• B — หยุดมา 3 วัน\n• Old — หยุดมาเกิน 30 วัน", "just-stopped first, then dormant, all named");
 assert.deepEqual(idleSection("2026-12-06", [], 30), [], "all spending = message unchanged");
 
 console.log("OK — adscan: Reach (Facebook cost_per_result), persistent episodes, severity bands, culprit/best, effect, new campaigns judged at once, zero-result, unsupported templates, slack summary, hotel Frequency");
